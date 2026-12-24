@@ -43,6 +43,13 @@ Pages. Run it again after a migration: `data/schema.json` only changes when the 
 `--query-history`, the queries), so the Git diff shows what the migration did. `data/stats.json` holds
 row counts and sizes, which change on their own; leave it out of Git if you do not want that noise.
 
+Each build also compares the database with the map it replaces, and adds what is different to
+`data/changes.json`: tables, columns, keys, indexes, checks, triggers, views and enums. "What changed" in the
+sidebar tells it day by day, and each table's page has its own part. Keep the folder between builds, or there
+is nothing to compare with. A renamed table or column shows as one gone and one new.
+
+When two branches conflict in the folder, take the main branch's version of it and build again.
+
 Tables stay in the area they were in, and new ones join the area they are linked to most. To rename an
 area, change its `name` under `areas` in `data/schema.json`; the next build keeps it. `--regroup` works
 the areas out afresh.

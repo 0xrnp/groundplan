@@ -1,18 +1,20 @@
 import { expect, type Locator, type Page, test as base } from "@playwright/test";
-import { awkward, empty, large, schemas, shop, untidy } from "./databases";
+import type { Change } from "../src/data";
+import { awkward, empty, history, large, schemas, shop, untidy } from "./databases";
 
 /** Opens a page of a database once its first drawing has settled. */
-type Open = (db: { database: string; rows?: Record<string, number> }, hash?: string) => Promise<void>;
+type Open = (db: { database: string; rows?: Record<string, number> }, hash?: string, changes?: Change[]) => Promise<void>;
 
 const test = base.extend<{ open: Open; expectErrors: boolean }>({
   expectErrors: [false, { option: true }],
   open: async ({ page, expectErrors }, use) => {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e)));
-    await use(async (db, hash = "") => {
+    await use(async (db, hash = "", changes = []) => {
       const tables = Object.fromEntries(Object.entries(db.rows ?? {}).map(([id, rows]) => [id, { rows, bytes: 0 }]));
       await page.route("**/data/schema.json", (r) => r.fulfill({ json: db }));
       await page.route("**/data/stats.json", (r) => r.fulfill({ json: { serverVersion: "18", tables } }));
+      await page.route("**/data/changes.json", (r) => r.fulfill({ json: changes }));
       await page.goto(`/${hash}`);
       await page.locator(".tile, .card, .area-list li, .look, .message").first().waitFor();
       await settled(page);
@@ -497,6 +499,62 @@ test.describe("worth a look", () => {
     await expect(page.locator(".sidebar")).toBeVisible();
     await page.evaluate(() => { location.hash = "#/look"; });
     await expect(page.locator(".title p")).toContainText("Nothing stands out");
+  });
+});
+
+test.describe("what changed", () => {
+  test("tells each day's story, newest first", async ({ page, open }) => {
+    await open(shop, "", history);
+    await page.getByRole("link", { name: "What changed 24 Dec" }).click();
+    await expect(page).toHaveTitle("What changed, shop");
+    await expect(page.locator(".look h2")).toHaveText(["24 December 2026 1 new, 1 gone, 17 changed", "1 December 2026 1 gone, 2 changed", "2 November 2026 1 changed"]);
+    const rows = page.locator(".look section").first().locator(":scope > ul > li");
+    await expect(rows.nth(0)).toHaveText("Newrefunds");
+    await expect(rows.nth(1)).toHaveText("Gonelegacy_orders");
+    await expect(rows.nth(1).getByRole("link")).toHaveCount(0); // It has no page any more.
+    await expect(rows.nth(2)).toHaveText("enum mood+value great ");
+    await expect(rows.nth(3)).toHaveText("order_totals~its query ");
+    const orders = rows.nth(4).locator(".edits li");
+    await expect(orders).toHaveText(["− fax text", "~ status was text, now order_status not null default 'new'", "~ total was numeric default '0'::integer, now numeric default '0'::numeric", "+foreign key customer_id points to customers (id)", /^\+check sane \(\(\(status\) <> ''\) AND .*… more$/]);
+    await expect(orders.nth(0).getByRole("img", { name: "gone" })).toBeVisible();
+    await expect(orders.nth(0).getByRole("link")).toHaveCount(0);
+    await orders.nth(4).getByRole("button", { name: "more" }).click();
+    await expect(orders.nth(4)).toContainText("true) less");
+    // Tables where only an index changed come last, and not all at once.
+    await expect(rows).toHaveCount(14);
+    await page.getByRole("button", { name: "Show 5 more tables" }).click();
+    await expect(rows).toHaveCount(19);
+    await orders.nth(1).getByRole("link", { name: "status" }).click();
+    await expect.poll(() => hash(page)).toBe("#/table/public.orders/status");
+  });
+
+  test("a table's panel has its own part of it", async ({ page, open }) => {
+    await open(shop, table("public.orders"), history);
+    const section = page.locator(".drawer details", { has: page.getByRole("heading", { name: "Changes", exact: true }) });
+    await expect(section.locator("summary")).toHaveText("Changeslast on 24 December 2026");
+    await section.locator("summary").click();
+    await expect(section.locator("h3")).toHaveText(["24 December 2026", "2 November 2026"]);
+    await expect(section.locator(".edits").last()).toHaveText("+ fax text");
+    await page.goto(`/${table("public.refunds")}`);
+    await section.locator("summary").click();
+    await expect(section.locator(".edits")).toHaveText(["+ added to the database", "− gone from the database"]); // It went, and came back.
+    await page.goto(`/${table("public.staff")}`);
+    await section.locator("summary").click();
+    await expect(section.locator(".edits").last()).toHaveText("~ dropped and made again");
+    await page.goto(`/${table("public.customers")}`);
+    await expect(page.locator(".drawer h1")).toHaveText("customers");
+    await expect(section).toHaveCount(0);
+  });
+
+  test("a map without a history says when it starts", async ({ page, open }) => {
+    await open(shop, "#/changes");
+    await expect(page.locator(".title p")).toContainText("the history starts with the second build");
+    await expect(page.getByRole("link", { name: "What changed" })).toHaveCount(0);
+    await page.keyboard.press("?");
+    await expect(page.locator(".help .about")).toContainText("renamed shows as one that is gone and one that is new");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".tile").first()).toBeVisible();
   });
 });
 

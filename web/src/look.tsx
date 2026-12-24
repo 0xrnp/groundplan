@@ -143,7 +143,7 @@ function Index({ name = "", table }: { name?: string; table?: Table }) {
   );
 }
 
-function TableChip({ table, plan }: { table: Table; plan: Plan }) {
+export function TableChip({ table, plan }: { table: Table; plan: Plan }) {
   return (
     <a className={`chip ${areaColor(plan, table.area)}`} href={tableHref(table.id)}>
       <Name>{label(table)}</Name>

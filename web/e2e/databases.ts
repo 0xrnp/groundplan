@@ -1,5 +1,5 @@
 /** Made-up databases, in the shape of data/schema.json, small enough to read and awkward where it matters. */
-import type { Column, Finding, Relation, Table } from "../src/data";
+import type { Change, Column, Finding, Relation, Table } from "../src/data";
 
 interface Database {
   version: number;
@@ -71,7 +71,7 @@ function database(name: string, areas: Record<string, string[]>): Database {
   return db;
 }
 
-const range = (n: number, line: (i: number) => string) => Array.from({ length: n }, (_, i) => line(i + 1));
+const range = <T = string>(n: number, line: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => line(i + 1));
 
 export const shop = database("shop", {
   Customers: [
@@ -124,6 +124,27 @@ export const untidy = ((): Database & { rows: Record<string, number> } => {
   ];
   return { ...db, rows: { "public.refunds": 2_400_000, "public.shifts": 310, "public.badges": -1 } };
 })();
+
+/** Two days of migrations of the shop: something new, gone and different of each sort. */
+export const history: Change[] = [
+  {
+    date: "2026-12-24",
+    edits: [
+      ...range(14, (i): Change["edits"][number] => ({ of: `public.${["addresses", "badges", "categories", "coupons", "customer_notes", "customer_tags", "order_items", "payments", "price_changes", "product_photos", "products", "shifts", "staff", "suppliers"][i - 1]}`, part: "index", name: `one_${i}`, now: "btree (id)" })),
+      { of: "public.legacy_orders", was: "table" },
+      { of: "public.mood", part: "value", name: "great", now: "value" },
+      { of: "public.order_totals", part: "query", was: "aaaaaaaaaaaa", now: "bbbbbbbbbbbb" },
+      { of: "public.orders", part: "column", name: "fax", was: "text" },
+      { of: "public.orders", part: "column", name: "status", was: "text", now: "public.order_status not null default 'new'::public.order_status" },
+      { of: "public.orders", part: "column", name: "total", was: "numeric default '0'::integer", now: "numeric default '0'::numeric" },
+      { of: "public.orders", part: "foreign key", name: "customer_id", now: "points to public.customers (id)" },
+      { of: "public.orders", part: "check", name: "sane", now: `CHECK (((status)::text <> ''::text) AND ${"(total > (0)::numeric) AND ".repeat(8)}true)` },
+      { of: "public.refunds", now: "table" },
+    ],
+  },
+  { date: "2026-12-01", edits: [{ of: "public.refunds", was: "table" }, { of: "public.staff", was: "table", now: "table" }, { of: "public.order_totals", was: "table", now: "view" }] },
+  { date: "2026-11-02", edits: [{ of: "public.orders", part: "column", name: "fax", now: "text" }] },
+];
 
 /** One area too large to show at once, and a table that hundreds of others use. */
 export const large = database("large", {

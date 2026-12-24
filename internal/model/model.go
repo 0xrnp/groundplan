@@ -189,6 +189,22 @@ type Finding struct {
 	CoveredBy string `json:"coveredBy,omitempty"` // The index that can do the redundant one's work.
 }
 
+// Change is what one day's builds found different in the structure.
+type Change struct {
+	Date  string `json:"date"` // 2006-01-02
+	Edits []Edit `json:"edits"`
+}
+
+// Edit is one thing that is new, gone or different. It has no Was when it is new, and no Now when it
+// is gone.
+type Edit struct {
+	Of   string `json:"of"`             // The table, view or enum.
+	Part string `json:"part,omitempty"` // What in it, such as a column; nothing for the whole of it.
+	Name string `json:"name,omitempty"`
+	Was  string `json:"was,omitempty"`
+	Now  string `json:"now,omitempty"`
+}
+
 // Stats holds what changes on its own as the database is used. It is kept out of
 // Schema so that schema.json only changes in Git when the structure does.
 type Stats struct {

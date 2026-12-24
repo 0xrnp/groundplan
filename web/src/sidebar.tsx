@@ -1,10 +1,10 @@
-import { ChevronRight, Flag, Map as MapIcon, Moon, Sun } from "lucide-react";
+import { ChevronRight, Flag, History, Map as MapIcon, Moon, Sun } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { areaColor } from "./color";
-import { type Area, counted, type Grouping, innerLabel, isView, label, type Plan } from "./data";
+import { type Area, counted, dayOf, type Grouping, innerLabel, isView, label, type Plan } from "./data";
 import { Help } from "./help";
 import { Name } from "./name";
-import { areaHref, lookHref, type Route, tableHref } from "./route";
+import { areaHref, changesHref, lookHref, type Route, tableHref } from "./route";
 import { Search } from "./search";
 
 export function Sidebar({ plan, route, area, regroup }: { plan: Plan; route: Route; area?: Area; regroup: (by: Grouping) => void }) {
@@ -43,6 +43,13 @@ export function Sidebar({ plan, route, area, regroup }: { plan: Plan; route: Rou
             <Flag aria-hidden="true" />
             <span>Worth a look</span>
             <small>{plan.findings.length}</small>
+          </a>
+        )}
+        {plan.changes[0] && (
+          <a className="hue-none hints" href={changesHref} aria-current={route.at === "changes" ? "page" : undefined}>
+            <History aria-hidden="true" />
+            <span>What changed</span>
+            <small>{dayOf(plan.changes[0].date, "short")}</small>
           </a>
         )}
         <h2>

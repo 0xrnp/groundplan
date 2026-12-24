@@ -13,10 +13,12 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/0xrnp/groundplan/internal/areas"
+	"github.com/0xrnp/groundplan/internal/changes"
 	"github.com/0xrnp/groundplan/internal/findings"
 	"github.com/0xrnp/groundplan/internal/infer"
 	"github.com/0xrnp/groundplan/internal/introspect"
@@ -84,11 +86,19 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("give one connection string, after the flags")
 	}
 
+	var before site.Data
+	var past []model.Change
 	var previous []model.Area
-	if cmd == "build" && !*regroup {
+	if cmd == "build" {
 		var err error
-		if previous, err = site.PreviousAreas(*dir); err != nil {
+		if past, err = site.History(*dir); err != nil {
+			return fmt.Errorf("read what changed before (mend that file, or delete it to start a new history): %w", err)
+		}
+		if before, err = site.Previous(*dir); err != nil && !*regroup {
 			return fmt.Errorf("read the existing map (use --regroup to start over): %w", err)
+		}
+		if before.Schema != nil && !*regroup {
+			previous = before.Schema.Areas
 		}
 	}
 	data, err := load(ctx, dsn, *history, previous)
@@ -97,6 +107,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	summary(out, data.Schema)
 	if cmd == "build" {
+		data.Changes = past
+		if before.Schema != nil {
+			edits := changes.Between(before.Schema, data.Schema, upgraded(before.Stats, data.Stats))
+			data.Changes = changes.Add(past, time.Now().Format(time.DateOnly), edits)
+			changed(out, edits)
+		}
 		if err := site.Write(*dir, *data); err != nil {
 			return fmt.Errorf("write the website: %w", err)
 		}
@@ -152,6 +168,34 @@ func summary(out io.Writer, s *model.Schema) {
 	}
 	fmt.Fprintf(out, "%s: %d tables and %d views in %d areas, %d foreign keys, %d more relations found.\n",
 		s.Database, len(s.Tables)-views, views, len(s.Areas), declared, found)
+}
+
+// upgraded reports whether another major version of Postgres answered this time, as far as is known.
+func upgraded(before, after *model.Stats) bool {
+	was, _, _ := strings.Cut(before.ServerVersion, ".")
+	now, _, _ := strings.Cut(after.ServerVersion, ".")
+	return was != "" && was != now
+}
+
+// changed says in one line what is different from the map that was there.
+func changed(out io.Writer, edits []model.Edit) {
+	added, gone := 0, 0
+	different := map[string]bool{}
+	for _, e := range edits {
+		switch {
+		case e.Part != "" || (e.Was != "" && e.Now != ""):
+			different[e.Of] = true
+		case e.Was == "":
+			added++
+		default:
+			gone++
+		}
+	}
+	if len(edits) == 0 {
+		fmt.Fprintln(out, "Nothing in the structure changed since the last build.")
+		return
+	}
+	fmt.Fprintf(out, "Since the last build: %d new, %d gone, %d changed (tables, views and enums).\n", added, gone, len(different))
 }
 
 func serve(ctx context.Context, out io.Writer, data site.Data, port int, browser bool) error {

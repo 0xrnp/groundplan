@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /** Addresses live after the #, so the site works on any static host without rewrite rules. */
-export type Route = { at: "plan" } | { at: "look" } | { at: "area"; id: string; table?: string } | { at: "table"; id: string; column?: string }
+export type Route = { at: "plan" } | { at: "look" } | { at: "changes" } | { at: "area"; id: string; table?: string } | { at: "table"; id: string; column?: string }
   | { at: "path"; id: string; to: string; choice: number };
 
 /** An area, with one of its tables picked if given. */
@@ -16,9 +16,11 @@ export const pathHref = (from: string, to: string, choice = 0) =>
 
 /** What is worth a second look in the whole database. */
 export const lookHref = "#/look";
+export const changesHref = "#/changes";
 
 function parse(hash: string): Route {
   if (hash === lookHref) return { at: "look" };
+  if (hash === changesHref) return { at: "changes" };
   const [, at, raw, more, last] = hash.split("/");
   if ((at === "area" || at === "table" || at === "path") && raw) {
     try {

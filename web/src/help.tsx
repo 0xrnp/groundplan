@@ -12,7 +12,7 @@ const list = (names: string[]) =>
 interface Subject {
   table?: string;
   area?: string;
-  look?: boolean;
+  page?: "look" | "changes";
 }
 
 function subjectOf(route: Route): Subject {
@@ -21,7 +21,7 @@ function subjectOf(route: Route): Subject {
   if (under?.area) return { area: under.area };
   if (route.at === "table" || route.at === "path") return { table: route.id };
   if (route.at === "area") return { area: route.id, table: route.table };
-  if (route.at === "look") return { look: true };
+  if (route.at === "look" || route.at === "changes") return { page: route.at };
   return {};
 }
 
@@ -91,6 +91,19 @@ function AboutFindings() {
         that way, so take each one as a question for the team, not as an error.
       </p>
       <p>The largest tables come first, going by the row counts of the database this map was made from.</p>
+    </>
+  );
+}
+
+function AboutChanges() {
+  return (
+    <>
+      <h2 tabIndex={-1}>What changed</h2>
+      <p>
+        Every groundplan build compares the database with the map it replaces, and adds a day here when the structure is different. What was tried
+        and taken back on the same day is left out.
+      </p>
+      <p>A table or column that was renamed shows as one that is gone and one that is new.</p>
     </>
   );
 }
@@ -183,7 +196,7 @@ export function Help({ plan, route }: { plan: Plan; route: Route }) {
             <X />
           </button>
           <section className={`about ${areaColor(plan, table?.area ?? subject.area)}`}>
-            {table ? <AboutTable table={table} plan={plan} /> : subject.area ? <AboutArea id={subject.area} plan={plan} /> : subject.look ? <AboutFindings /> : <AboutMap plan={plan} />}
+            {table ? <AboutTable table={table} plan={plan} /> : subject.area ? <AboutArea id={subject.area} plan={plan} /> : subject.page === "look" ? <AboutFindings /> : subject.page === "changes" ? <AboutChanges /> : <AboutMap plan={plan} />}
           </section>
           <section>
             <h3>What the marks mean</h3>

@@ -29,28 +29,52 @@ func TestHandlerOnlyAnswersLocalNames(t *testing.T) {
 	}
 }
 
-func TestPreviousAreas(t *testing.T) {
+func TestPrevious(t *testing.T) {
 	dir := t.TempDir()
-	if got, err := PreviousAreas(dir); got != nil || err != nil {
-		t.Errorf("empty folder: got %v, %v, want nothing", got, err)
+	if d, err := Previous(dir); d.Schema != nil || err != nil {
+		t.Errorf("empty folder: got %v, %v, want nothing", d, err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	const good = `{"version":1,"areas":[{"id":"a","name":"A","tables":["public.t"]}]}`
 	for name, tc := range map[string]struct {
-		file  string
-		areas int
-		fails bool
+		schema string
+		areas  int
+		fails  bool
 	}{
 		"a map":            {`{"version":1,"areas":[{"id":"a","name":"A","tables":["public.t"]}]}`, 1, false},
 		"a merge conflict": {`{"version":1,<<<<<<< HEAD`, 0, true},
 		"a newer map":      {`{"version":99}`, 0, true},
 	} {
-		if err := os.WriteFile(filepath.Join(dir, "data", "schema.json"), []byte(tc.file), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "data", "schema.json"), []byte(tc.schema), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := PreviousAreas(dir); len(got) != tc.areas || (err != nil) != tc.fails {
-			t.Errorf("%s: got %v, %v", name, got, err)
+		d, err := Previous(dir)
+		areas := 0
+		if d.Schema != nil {
+			areas = len(d.Schema.Areas)
+		}
+		if areas != tc.areas || (err != nil) != tc.fails {
+			t.Errorf("%s: got %d areas, %v", name, areas, err)
+		}
+	}
+}
+
+func TestHistory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := History(dir); len(got) != 0 || err != nil {
+		t.Errorf("a map from before there was a history: got %v, %v", got, err)
+	}
+	for text, days := range map[string]int{`[{"date":"2026-12-24","edits":[]}]`: 1, `[<<<<<<< HEAD`: -1} {
+		if err := os.WriteFile(filepath.Join(dir, "data", "changes.json"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := History(dir); (err != nil) != (days < 0) || (err == nil && len(got) != days) {
+			t.Errorf("%s: got %v, %v", text, got, err)
 		}
 	}
 }

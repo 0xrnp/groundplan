@@ -21,14 +21,18 @@ import (
 var dist embed.FS
 
 type Data struct {
-	Schema *model.Schema
-	Stats  *model.Stats
+	Schema  *model.Schema
+	Stats   *model.Stats
+	Changes []model.Change // Newest first.
 }
 
 // files returns the data files the web app loads, by their path in the site.
 func (d Data) files() (map[string][]byte, error) {
 	out := map[string][]byte{}
-	for name, v := range map[string]any{"data/schema.json": d.Schema, "data/stats.json": d.Stats} {
+	if d.Changes == nil {
+		d.Changes = []model.Change{}
+	}
+	for name, v := range map[string]any{"data/schema.json": d.Schema, "data/stats.json": d.Stats, "data/changes.json": d.Changes} {
 		b, err := json.MarshalIndent(v, "", " ") // One value per line, so a Git diff is readable.
 		if err != nil {
 			return nil, fmt.Errorf("encode %s: %w", name, err)
@@ -49,24 +53,42 @@ func app() (fs.FS, error) {
 	return web, nil
 }
 
-// PreviousAreas returns the areas of the map already in dir, or nothing when there is none.
-func PreviousAreas(dir string) ([]model.Area, error) {
+// Previous returns the map already in dir, with no Schema when there is none. Its history is read
+// apart, by History, so that a broken map does not take that along.
+func Previous(dir string) (Data, error) {
+	var schema model.Schema
+	var stats model.Stats
 	path := filepath.Join(dir, "data", "schema.json")
+	if found, err := readJSON(path, &schema); err != nil || !found {
+		return Data{}, err
+	}
+	if schema.Version > model.Version {
+		return Data{}, fmt.Errorf("%s was written by a newer groundplan; update this one", path)
+	}
+	// Some keep this file out of Git; the map is complete without it.
+	readJSON(filepath.Join(dir, "data", "stats.json"), &stats) //nolint:errcheck
+	return Data{Schema: &schema, Stats: &stats}, nil
+}
+
+// History returns what earlier builds into dir found different, or nothing when there is none.
+func History(dir string) ([]model.Change, error) {
+	var changes []model.Change
+	_, err := readJSON(filepath.Join(dir, "data", "changes.json"), &changes)
+	return changes, err
+}
+
+func readJSON(path string, into any) (found bool, err error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	var s model.Schema
-	if err := json.Unmarshal(b, &s); err != nil {
-		return nil, fmt.Errorf("%s is not a map groundplan can read: %w", path, err)
+	if err := json.Unmarshal(b, into); err != nil {
+		return false, fmt.Errorf("%s is not a file groundplan can read: %w", path, err)
 	}
-	if s.Version > model.Version {
-		return nil, fmt.Errorf("%s was written by a newer groundplan; update this one", path)
-	}
-	return s.Areas, nil
+	return true, nil
 }
 
 // Write saves the site under dir. It replaces its own files and leaves any others alone.
@@ -93,16 +115,34 @@ func Write(dir string, d Data) error {
 	if err != nil {
 		return err
 	}
+	// The next build compares with schema.json, so it goes last: if this one is cut short, the next
+	// finds the same differences again instead of missing them.
+	const last = "data/schema.json"
 	for name, b := range files {
-		path := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, b, 0o644); err != nil {
-			return err
+		if name != last {
+			if err := replace(filepath.Join(dir, filepath.FromSlash(name)), b); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	return replace(filepath.Join(dir, filepath.FromSlash(last)), files[last])
+}
+
+// replace writes a file whole or not at all.
+func replace(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".groundplan-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) //nolint:errcheck // It is gone once renamed.
+	_, err = f.Write(b)
+	if err := errors.Join(err, f.Chmod(0o644), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // Handler serves the site to this computer only.

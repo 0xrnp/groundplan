@@ -54,6 +54,20 @@ export interface Finding {
   coveredBy?: string;
 }
 
+/** One thing that is new, gone or different; it has no "was" when it is new, no "now" when it is gone. */
+export interface Edit {
+  of: string; // The table, view or enum.
+  part?: string; // What in it, such as a column; nothing for the whole of it.
+  name?: string;
+  was?: string;
+  now?: string;
+}
+
+export interface Change {
+  date: string; // 2026-12-24
+  edits: Edit[];
+}
+
 export interface Area {
   id: string;
   name: string;
@@ -95,6 +109,8 @@ export interface Plan extends Schema {
   /** Links between two areas: areaLinks.get(a)?.get(b) counts both directions. */
   areaLinks: Map<string, Map<string, number>>;
   stats: Record<string, TableStat>;
+  /** What builds found different, newest first. */
+  changes: Change[];
 }
 
 export type Grouping = "area" | "schema";
@@ -111,16 +127,17 @@ async function read<T>(file: string): Promise<T> {
 export type Plans = Record<Grouping, Plan>;
 
 export async function loadPlans(): Promise<Plans> {
-  const [schema, stats] = await Promise.all([
+  const [schema, stats, changes] = await Promise.all([
     read<Schema>("schema.json"),
     // Sizes are extra: the map is complete without them.
     read<{ tables: Record<string, TableStat> }>("stats.json").catch(() => ({ tables: {} })),
+    read<Change[]>("changes.json").catch(() => []),
   ]);
   if (schema.version > supported) {
     throw new Error(`schema.json is format ${schema.version}, and this page reads up to ${supported}`);
   }
   schema.findings ??= []; // A folder written before there were any.
-  return { area: index(schema, stats.tables, "area"), schema: index(bySchema(schema), stats.tables, "schema") };
+  return { area: index(schema, stats.tables, changes, "area"), schema: index(bySchema(schema), stats.tables, changes, "schema") };
 }
 
 export const schemaGroup = (name: string) => `schema:${name}`;
@@ -146,7 +163,7 @@ export function naturalGrouping({ schema }: Plans): Grouping {
   return filled.length >= 3 && largest < schema.tables.length * 0.8 ? "schema" : "area";
 }
 
-function index(s: Schema, stats: Record<string, TableStat>, unit: Grouping): Plan {
+function index(s: Schema, stats: Record<string, TableStat>, changes: Change[], unit: Grouping): Plan {
   const table = new Map(s.tables.map((t) => [t.id, t]));
   const out = Map.groupBy(s.relations, (r) => r.from);
   const into = Map.groupBy(s.relations, (r) => r.to);
@@ -179,7 +196,7 @@ function index(s: Schema, stats: Record<string, TableStat>, unit: Grouping): Pla
       }
     }
   }
-  return { ...s, unit, schemas: new Set(s.tables.map((t) => t.schema)).size, table, out, in: into, readBy, pointedBy, areaLinks, stats, area: new Map(s.areas.map((a) => [a.id, a])) };
+  return { ...s, unit, schemas: new Set(s.tables.map((t) => t.schema)).size, table, out, in: into, readBy, pointedBy, areaLinks, stats, changes, area: new Map(s.areas.map((a) => [a.id, a])) };
 }
 
 /** The name people use: the schema is only shown when it is not public. */
@@ -211,6 +228,10 @@ export function pointsAnywhere(t: Table): { id: string; type: string }[] {
 
 const whole = new Intl.NumberFormat("en");
 const short = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
+
+/** A date without a time, so it is the same day everywhere. */
+export const dayOf = (date: string, month: "long" | "short" = "long") =>
+  new Intl.DateTimeFormat("en-GB", { day: "numeric", month, year: month === "long" ? "numeric" : undefined, timeZone: "UTC" }).format(new Date(date));
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${whole.format(n)} ${n === 1 ? one : many}`;
 

@@ -347,15 +347,18 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
 
 /* What is worth a look */
 .tree .hints { margin-top: 12px; }
-.hints svg { width: 15px !important; color: var(--guess); margin: 0 -3px; }
+.tree .hints + .hints { margin-top: 0; }
+.hints svg { width: 15px !important; color: var(--quiet); margin: 0 -3px; }
+.hints .lucide-flag { color: var(--guess); }
 .look { position: absolute; inset: 0; overflow-y: auto; padding: 100px 28px 48px; scrollbar-width: thin; }
 .look section { max-width: 980px; }
 .look section + section { margin-top: 40px; }
 .look h2 { font-size: 16px; font-weight: 600; }
 .look h2 small { margin-left: 4px; font-size: 14px; font-weight: 400; color: var(--quiet); font-variant-numeric: tabular-nums; }
 .look section > p { max-width: 74ch; margin: 3px 0 10px; color: var(--quiet); }
-.look li { display: grid; grid-template-columns: minmax(150px, 3fr) minmax(0, 8fr) 110px; align-items: start; gap: 4px 18px; padding: 9px 0; border-top: 1px solid var(--edge); }
-.look li > .chip { justify-self: start; }
+.look section > ul { margin-top: 10px; }
+.look section > ul > li { display: grid; grid-template-columns: minmax(150px, 3fr) minmax(0, 8fr) 110px; align-items: start; gap: 4px 18px; padding: 9px 0; border-top: 1px solid var(--edge); }
+.look li > .chip, .look li > .thing { justify-self: start; }
 .look li > small { font-size: 13px; color: var(--quiet); text-align: right; font-variant-numeric: tabular-nums; }
 .look li p { margin-top: 1px; line-height: 24px; }
 .look li p + p { margin-top: 7px; }
@@ -364,12 +367,22 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
 .column:hover { text-decoration: underline; text-underline-offset: 3px; }
 .other { display: block; color: var(--quiet); }
 .other .index { color: var(--ink); }
+/* What changed */
+.thing { font-weight: 500; line-height: 26px; overflow-wrap: anywhere; }
+.thing small { font-weight: 400; color: var(--quiet); }
+.edits li { display: flex; gap: 10px; }
+.edits li > span { width: 9px; flex-shrink: 0; font: 500 13px/24px var(--mono); text-align: center; color: var(--quiet); }
+.edits p { min-width: 0; color: var(--quiet); line-height: 24px; overflow-wrap: anywhere; }
+.edits strong, .edits .column { font-weight: 500; color: var(--ink); }
+.edits code { color: var(--quiet); }
+.edits .show-more { margin: 0; }
+.drawer .edits { font-size: 13px; }
 .findings li { padding: 5px 0; font-size: 13px; color: var(--quiet); }
 .findings li + li { border-top: 1px solid var(--edge); }
 .findings strong, .findings .index, .findings .chip, .findings .column { color: var(--ink); }
 .index { font-weight: 500; overflow-wrap: anywhere; }
 .index code { font-weight: 400; color: var(--quiet); }
-@container (max-width: 700px) { .look li { grid-template-columns: minmax(0, 1fr) auto; } .look li > div { grid-column: 1 / -1; grid-row: 2; } }
+@container (max-width: 700px) { .look section > ul > li { grid-template-columns: minmax(0, 1fr) auto; } .look li > div, .look li > .edits { grid-column: 1 / -1; grid-row: 2; } }
 
 /* Search */
 .search { width: min(620px, calc(100vw - 24px)); margin: 12vh auto auto; padding: 0; border: 1px solid var(--edge); border-radius: 16px; background: var(--raised); color: var(--ink); box-shadow: var(--float); overflow: hidden; }
