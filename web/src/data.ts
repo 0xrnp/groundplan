@@ -42,6 +42,18 @@ export interface Relation {
   onUpdate?: string;
 }
 
+export type FindingKind = "no-primary-key" | "unindexed-foreign-key" | "redundant-index";
+
+/** Something about a table that is worth a second look. */
+export interface Finding {
+  kind: FindingKind;
+  table: string;
+  columns?: string[];
+  to?: string;
+  index?: string;
+  coveredBy?: string;
+}
+
 export interface Area {
   id: string;
   name: string;
@@ -56,6 +68,7 @@ interface Schema {
   tables: Table[];
   relations: Relation[];
   enums: { name: string; values: string[] }[];
+  findings: Finding[];
 }
 
 export interface TableStat {
@@ -106,6 +119,7 @@ export async function loadPlans(): Promise<Plans> {
   if (schema.version > supported) {
     throw new Error(`schema.json is format ${schema.version}, and this page reads up to ${supported}`);
   }
+  schema.findings ??= []; // A folder written before there were any.
   return { area: index(schema, stats.tables, "area"), schema: index(bySchema(schema), stats.tables, "schema") };
 }
 

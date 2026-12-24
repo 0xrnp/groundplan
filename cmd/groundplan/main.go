@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/0xrnp/groundplan/internal/areas"
+	"github.com/0xrnp/groundplan/internal/findings"
 	"github.com/0xrnp/groundplan/internal/infer"
 	"github.com/0xrnp/groundplan/internal/introspect"
 	"github.com/0xrnp/groundplan/internal/model"
@@ -130,6 +131,7 @@ func load(ctx context.Context, dsn string, history bool, previous []model.Area) 
 		r.OneToOne = byID[r.From].UniqueOn(r.FromColumns...)
 	}
 	areas.Assign(s, previous)
+	s.Findings = findings.Of(s)
 	return &site.Data{Schema: s, Stats: &res.Stats}, nil
 }
 

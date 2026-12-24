@@ -26,6 +26,10 @@ zooming to go into an area or back out.
 With a table open, press `p` to find the path to another one: the joins between them, what each means, the
 SQL to copy, and a warning when a join would count rows more than once.
 
+"Worth a look" in the sidebar lists what stands out in the structure: tables without a primary key, foreign
+keys without an index, and indexes that another one covers. The largest tables come first. It stays quiet
+when it cannot tell, and some of what it lists may be on purpose.
+
 A database with several schemas can be shown by schema instead of by area, with the links between them.
 
 ## Share it with a team
@@ -72,7 +76,10 @@ make e2e     # browser tests in Chromium and WebKit, with made-up databases
 ```
 
 Before the first `make e2e`, run `cd web && pnpm exec playwright install chromium webkit`. `make test` with
-`GROUNDPLAN_TEST_DSNS` set to one or more connection strings also measures the table above.
+`GROUNDPLAN_TEST_DSNS` set to one or more connection strings also measures the table above, and compares
+the foreign keys listed as having no index with what Postgres's own planner says (Postgres 16 or newer).
+With `GROUNDPLAN_TEST_SERVER` set to one whose user may create databases, a test makes a small awkward
+database there, checks the whole list for it, and drops it again.
 
 ## Not here yet
 

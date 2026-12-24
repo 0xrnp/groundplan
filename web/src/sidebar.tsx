@@ -1,10 +1,10 @@
-import { ChevronRight, Map as MapIcon, Moon, Sun } from "lucide-react";
+import { ChevronRight, Flag, Map as MapIcon, Moon, Sun } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { areaColor } from "./color";
 import { type Area, counted, type Grouping, innerLabel, isView, label, type Plan } from "./data";
 import { Help } from "./help";
 import { Name } from "./name";
-import { areaHref, type Route, tableHref } from "./route";
+import { areaHref, lookHref, type Route, tableHref } from "./route";
 import { Search } from "./search";
 
 export function Sidebar({ plan, route, area, regroup }: { plan: Plan; route: Route; area?: Area; regroup: (by: Grouping) => void }) {
@@ -37,6 +37,13 @@ export function Sidebar({ plan, route, area, regroup }: { plan: Plan; route: Rou
               })}
             </ol>
           </>
+        )}
+        {plan.findings.length > 0 && (
+          <a className="hue-none hints" href={lookHref} aria-current={route.at === "look" ? "page" : undefined}>
+            <Flag aria-hidden="true" />
+            <span>Worth a look</span>
+            <small>{plan.findings.length}</small>
+          </a>
         )}
         <h2>
           {plan.schemas > 1 ? (

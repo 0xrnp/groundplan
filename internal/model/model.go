@@ -14,6 +14,7 @@ type Schema struct {
 	Tables    []Table    `json:"tables"`
 	Relations []Relation `json:"relations"`
 	Enums     []Enum     `json:"enums"`
+	Findings  []Finding  `json:"findings"`
 }
 
 // Area is a group of tables that belong together.
@@ -54,6 +55,9 @@ type Table struct {
 	Checks      []Check   `json:"checks"`
 	Triggers    []Trigger `json:"triggers"`
 	ReadsFrom   []string  `json:"readsFrom,omitempty"` // Views only.
+
+	// Some partitions have indexes of their own, which Indexes does not show.
+	PartitionsIndexed bool `json:"-"`
 }
 
 func (t *Table) IsView() bool { return t.Kind == KindView || t.Kind == KindMaterialized }
@@ -111,6 +115,19 @@ type Index struct {
 	Unique     bool     `json:"unique,omitempty"`
 	Partial    bool     `json:"partial,omitempty"`
 	Definition string   `json:"definition"`
+
+	// Definition says the rest to people. These say it to code that compares indexes.
+	Method   string     `json:"-"`
+	Keys     []IndexKey `json:"-"`
+	Included []string   `json:"-"` // Columns it carries along without ordering by them.
+	Where    string     `json:"-"` // The condition of a partial index.
+	Rule     string     `json:"-"` // What a unique index enforces; equal rules allow the same rows.
+	Pinned   bool       `json:"-"` // The primary key, or something else in the database relies on it.
+}
+
+type IndexKey struct {
+	Column string // Empty for an expression.
+	Exact  string // Its text with operator class, collation and direction; equal keys sort alike.
 }
 
 type Check struct {
@@ -149,6 +166,27 @@ type Relation struct {
 	Name        string    `json:"name,omitempty"`     // The foreign key's own name.
 	OnDelete    string    `json:"onDelete,omitempty"` // What deleting the row of To does.
 	OnUpdate    string    `json:"onUpdate,omitempty"` // The same for changing its key, unless that is blocked.
+}
+
+type FindingKind string
+
+const (
+	NoPrimaryKey   FindingKind = "no-primary-key"
+	UnindexedKey   FindingKind = "unindexed-foreign-key"
+	RedundantIndex FindingKind = "redundant-index"
+)
+
+// Finding is something about a table that is worth a second look. It is not always a mistake.
+type Finding struct {
+	Kind  FindingKind `json:"kind"`
+	Table string      `json:"table"`
+	// The foreign key's columns, or those of the unique index that could be the primary key.
+	Columns []string `json:"columns,omitempty"`
+	To      string   `json:"to,omitempty"` // The table the foreign key points to.
+	// The redundant index, the one that covers only some rows of a foreign key, or the unique one
+	// that could be the primary key.
+	Index     string `json:"index,omitempty"`
+	CoveredBy string `json:"coveredBy,omitempty"` // The index that can do the redundant one's work.
 }
 
 // Stats holds what changes on its own as the database is used. It is kept out of

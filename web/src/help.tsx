@@ -12,6 +12,7 @@ const list = (names: string[]) =>
 interface Subject {
   table?: string;
   area?: string;
+  look?: boolean;
 }
 
 function subjectOf(route: Route): Subject {
@@ -20,6 +21,7 @@ function subjectOf(route: Route): Subject {
   if (under?.area) return { area: under.area };
   if (route.at === "table" || route.at === "path") return { table: route.id };
   if (route.at === "area") return { area: route.id, table: route.table };
+  if (route.at === "look") return { look: true };
   return {};
 }
 
@@ -76,6 +78,19 @@ function AboutArea({ id, plan }: { id: string; plan: Plan }) {
       </p>
       {main.length > 0 && <p>Its most used tables are {list(names(plan, main, 3))}. Start with those.</p>}
       {near.length > 0 && <p>It is linked most to {list(near.map(([a]) => plan.area.get(a)?.name ?? a))}.</p>}
+    </>
+  );
+}
+
+function AboutFindings() {
+  return (
+    <>
+      <h2 tabIndex={-1}>Worth a look</h2>
+      <p>
+        groundplan compared the keys and indexes of every table, and lists the ones most databases avoid. It cannot see why something was built
+        that way, so take each one as a question for the team, not as an error.
+      </p>
+      <p>The largest tables come first, going by the row counts of the database this map was made from.</p>
     </>
   );
 }
@@ -168,7 +183,7 @@ export function Help({ plan, route }: { plan: Plan; route: Route }) {
             <X />
           </button>
           <section className={`about ${areaColor(plan, table?.area ?? subject.area)}`}>
-            {table ? <AboutTable table={table} plan={plan} /> : subject.area ? <AboutArea id={subject.area} plan={plan} /> : <AboutMap plan={plan} />}
+            {table ? <AboutTable table={table} plan={plan} /> : subject.area ? <AboutArea id={subject.area} plan={plan} /> : subject.look ? <AboutFindings /> : <AboutMap plan={plan} />}
           </section>
           <section>
             <h3>What the marks mean</h3>

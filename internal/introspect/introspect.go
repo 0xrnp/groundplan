@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -71,7 +72,11 @@ func Read(ctx context.Context, dsn string, opts Options) (*Result, error) {
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // Nothing was written.
 
-	for _, set := range []string{"set local search_path = pg_catalog", "set local statement_timeout = '60s'"} {
+	for _, set := range []string{
+		"set local search_path = pg_catalog",
+		"set local statement_timeout = '60s'",
+		"set local jit = off", // Compiling these queries takes longer than running them.
+	} {
 		if _, err := tx.Exec(ctx, set); err != nil {
 			return nil, fmt.Errorf("prepare the transaction: %w", err)
 		}
@@ -167,13 +172,16 @@ func (r *reader) tables(ctx context.Context) error {
 			case when c.relkind = 'p' then parts.rows else c.reltuples::bigint end,
 			case when c.relkind = 'p' then parts.bytes
 				when c.relkind in ('r', 'm') then coalesce(pg_total_relation_size(c.oid), 0) else 0 end,
-			parts.n
+			parts.n, parts.indexed
 		from pg_class c
 		join pg_namespace n on n.oid = c.relnamespace
 		cross join lateral (
 			select count(*)::int as n,
 				coalesce(sum(greatest(leaf.reltuples, 0)), 0)::bigint as rows,
-				coalesce(sum(pg_total_relation_size(leaf.oid)), 0)::bigint as bytes
+				coalesce(sum(pg_total_relation_size(leaf.oid)), 0)::bigint as bytes,
+				coalesce(bool_or(exists (
+					select 1 from pg_index i join pg_class ic on ic.oid = i.indexrelid
+					where i.indrelid = leaf.oid and not ic.relispartition)), false) as indexed
 			from pg_partition_tree(case when c.relkind = 'p' then c.oid end) p
 			join pg_class leaf on leaf.oid = p.relid
 			where p.isleaf and p.relid <> c.oid
@@ -187,7 +195,7 @@ func (r *reader) tables(ctx context.Context) error {
 			s    model.TableStat
 		)
 		if err := rows.Scan(&oid, &t.Schema, &t.Name, &kind, &t.RowSecurity, &t.Comment,
-			&t.Definition, &s.Rows, &s.Bytes, &s.Partitions); err != nil {
+			&t.Definition, &s.Rows, &s.Bytes, &s.Partitions, &t.PartitionsIndexed); err != nil {
 			return err
 		}
 		t.ID = t.Schema + "." + t.Name
@@ -285,27 +293,58 @@ func (r *reader) constraints(ctx context.Context) error {
 
 func (r *reader) indexes(ctx context.Context) error {
 	return r.each(ctx, `
-		select i.indrelid, ic.relname, i.indisunique, i.indpred is not null,
-			case when i.indexprs is null then coalesce((
-				select array_agg(a.attname::text order by k.ord)
-				from unnest(i.indkey::int2[]) with ordinality k(num, ord)
-				join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.num
-				where k.ord <= i.indnkeyatts), '{}') else '{}' end,
-			coalesce(pg_get_indexdef(i.indexrelid), '')
+		with pinned as materialized (
+			select indexrelid from pg_index where indisprimary or indisexclusion or indisreplident or indisclustered
+			-- By name in "on conflict on constraint", or by a foreign key that points here.
+			union select conindid from pg_constraint where contype in ('u', 'f')
+		)
+		select i.indrelid, ic.relname, i.indisunique, coalesce(pg_get_indexdef(i.indexrelid), ''), am.amname,
+			array(select coalesce(a.attname::text, '')
+				from generate_series(1, i.indnkeyatts) k
+				left join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[k - 1]
+				order by k),
+			array(select concat_ws(' ', pg_get_indexdef(i.indexrelid, k, true),
+					i.indclass[k - 1], i.indcollation[k - 1], i.indoption[k - 1])
+				from generate_series(1, i.indnkeyatts) k order by k),
+			array(select a.attname::text
+				from generate_series(i.indnkeyatts + 1, i.indnatts) k
+				join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[k - 1]
+				order by k),
+			coalesce(pg_get_expr(i.indpred, i.indrelid, true), ''),
+			-- The column for NULLS NOT DISTINCT is new in Postgres 15, so it is read by name.
+			case when i.indisunique then concat_ws(' ', 'unique', case when not i.indimmediate then 'deferrable' end,
+				case when (to_jsonb(i) ->> 'indnullsnotdistinct')::bool then 'nulls not distinct' end) else '' end,
+			i.indexrelid in (select indexrelid from pinned)
+				-- Dropping a partitioned table's index drops those of its partitions too.
+				or (ic.relkind = 'I' and exists (select 1 from pg_partition_tree(i.indexrelid) p
+					where p.relid in (select indexrelid from pinned)))
 		from pg_index i
 		join pg_class ic on ic.oid = i.indexrelid
+		join pg_am am on am.oid = ic.relam
 		where i.indisvalid
 		order by i.indrelid, i.indisprimary desc, ic.relname`, func(rows pgx.Rows) error {
 		var (
-			oid uint32
-			ix  model.Index
+			oid          uint32
+			ix           model.Index
+			names, exact []string
 		)
-		if err := rows.Scan(&oid, &ix.Name, &ix.Unique, &ix.Partial, &ix.Columns, &ix.Definition); err != nil {
+		if err := rows.Scan(&oid, &ix.Name, &ix.Unique, &ix.Definition, &ix.Method, &names, &exact,
+			&ix.Included, &ix.Where, &ix.Rule, &ix.Pinned); err != nil {
 			return err
 		}
-		if t := r.table(oid); t != nil {
-			t.Indexes = append(t.Indexes, ix)
+		t := r.table(oid)
+		if t == nil {
+			return nil
 		}
+		for i := range names {
+			ix.Keys = append(ix.Keys, model.IndexKey{Column: names[i], Exact: exact[i]})
+		}
+		ix.Partial = ix.Where != ""
+		ix.Columns = names
+		if slices.Contains(names, "") {
+			ix.Columns = []string{}
+		}
+		t.Indexes = append(t.Indexes, ix)
 		return nil
 	})
 }

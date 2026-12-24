@@ -1,8 +1,8 @@
 import { expect, type Locator, type Page, test as base } from "@playwright/test";
-import { awkward, empty, large, schemas, shop } from "./databases";
+import { awkward, empty, large, schemas, shop, untidy } from "./databases";
 
 /** Opens a page of a database once its first drawing has settled. */
-type Open = (db: { database: string }, hash?: string) => Promise<void>;
+type Open = (db: { database: string; rows?: Record<string, number> }, hash?: string) => Promise<void>;
 
 const test = base.extend<{ open: Open; expectErrors: boolean }>({
   expectErrors: [false, { option: true }],
@@ -10,10 +10,11 @@ const test = base.extend<{ open: Open; expectErrors: boolean }>({
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     await use(async (db, hash = "") => {
+      const tables = Object.fromEntries(Object.entries(db.rows ?? {}).map(([id, rows]) => [id, { rows, bytes: 0 }]));
       await page.route("**/data/schema.json", (r) => r.fulfill({ json: db }));
-      await page.route("**/data/stats.json", (r) => r.fulfill({ json: { serverVersion: "18", tables: {} } }));
+      await page.route("**/data/stats.json", (r) => r.fulfill({ json: { serverVersion: "18", tables } }));
       await page.goto(`/${hash}`);
-      await page.locator(".tile, .card, .area-list li, .message").first().waitFor();
+      await page.locator(".tile, .card, .area-list li, .look, .message").first().waitFor();
       await settled(page);
     });
     if (!expectErrors) expect(errors, "errors on the page").toEqual([]);
@@ -450,6 +451,52 @@ test.describe("a path between two tables", () => {
     await expect(page.getByRole("heading", { name: "Choose two different tables" })).toBeVisible();
     await page.goto(`/${path("refunds", "gone")}`);
     await expect(page.getByRole("heading", { name: "Nothing here is called public.gone" })).toBeVisible();
+  });
+});
+
+test.describe("worth a look", () => {
+  test("lists what stands out, the largest tables first", async ({ page, open }) => {
+    await open(untidy);
+    await page.getByRole("link", { name: "Worth a look 18" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await expect(page).toHaveTitle("Worth a look, shop");
+    await expect(page.locator(".look h2")).toHaveText(["Tables without a primary key 2", "Foreign keys without an index 3", "Indexes that another one covers 13"]);
+    const [keys, links, indexes] = [0, 1, 2].map((n) => page.locator(".look section").nth(n).locator("li")) as [Locator, Locator, Locator];
+    await expect(keys).toContainText(["version is already unique, so it could be the key.", "No unique index is ready to become one."]);
+    // Known sizes come first, and an unknown one is not shown as zero.
+    await expect(links).toHaveText([
+      /^refunds\s*order_id points to orders\s*Only some rows are in refunds_open \(order_id\) WHERE \(reason IS NULL\)\s*about 2.4M rows$/,
+      /^shifts\s*staff_id points to staff\s*310 rows$/,
+      /^badges\s*staff_id points to staff$/,
+    ]);
+    await expect(indexes).toHaveCount(10);
+    await expect(indexes.first()).toContainText("orders_customer (customer_id)is covered by orders_customer_placed (customer_id, placed_at)");
+    await page.getByRole("button", { name: "Show all 13 tables" }).click();
+    await expect(indexes).toHaveCount(13);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".tile").first()).toBeVisible();
+  });
+
+  test("leads to the column, and the table's own panel says it too", async ({ page, open }) => {
+    await open(untidy, "#/look");
+    await page.locator(".look").getByRole("link", { name: "order_id" }).click();
+    await expect.poll(() => hash(page)).toBe("#/table/public.refunds/order_id");
+    await expect(page.locator(".columns .found")).toContainText("order_id");
+    const section = page.locator(".drawer details", { hasText: "Worth a look" });
+    await expect(section.getByRole("listitem")).toBeHidden();
+    await section.locator("summary").click();
+    await expect(section.getByRole("listitem")).toHaveText("No index finds every row by order_id.Only some rows are in refunds_open (order_id) WHERE (reason IS NULL)");
+  });
+
+  test("explains itself, and stays away when there is nothing", async ({ page, open }) => {
+    await open(untidy, "#/look");
+    await page.keyboard.press("?");
+    await expect(page.locator(".help .about")).toContainText("take each one as a question for the team");
+    await open(shop);
+    await expect(page.getByRole("link", { name: "Worth a look" })).toHaveCount(0);
+    await expect(page.locator(".sidebar")).toBeVisible();
+    await page.evaluate(() => { location.hash = "#/look"; });
+    await expect(page.locator(".title p")).toContainText("Nothing stands out");
   });
 });
 

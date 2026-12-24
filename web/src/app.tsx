@@ -5,6 +5,7 @@ import { areaColor } from "./color";
 import { type Area, counted, type Grouping, label, loadPlans, naturalGrouping, type Plan, type Plans, plural, type Table } from "./data";
 import { Drawer } from "./drawer";
 import { Erd } from "./erd";
+import { Look } from "./look";
 import { loadFonts } from "./measure";
 import { Overview } from "./overview";
 import { findPaths, type Step } from "./path";
@@ -82,6 +83,7 @@ function useGrouping(plans: Plans, route: Route): [Grouping, (by: Grouping) => v
 /** One level up: a table's own page, that table picked in its area, the area, the whole map. */
 function upFrom(route: Route, plan: Plan): string | undefined {
   if (route.at === "plan") return undefined;
+  if (route.at === "look") return "#/";
   if (route.at === "area") return route.table ? areaHref(route.id) : "#/";
   if (route.at === "path") return tableHref(route.id);
   const area = plan.table.get(route.id)?.area;
@@ -105,7 +107,7 @@ function Site({ plans }: { plans: Plans }) {
   const panelled = open !== undefined;
   const [menu, setMenu] = useState(false); // Only matters on a narrow screen, where the sidebar is a sheet.
   const up = upFrom(route, plan);
-  const place = `${route.at} ${route.at === "plan" ? by : route.id} ${picked?.id ?? ""} ${route.at === "path" ? route.to : ""}`;
+  const place = `${route.at} ${route.at === "plan" || route.at === "look" ? by : route.id} ${picked?.id ?? ""} ${route.at === "path" ? route.to : ""}`;
   const before = useRef({ place, table: table?.id, area: area?.id });
   const cameFrom = before.current.area;
   // Arriving somewhere starts reading there, instead of back at the top of the sidebar.
@@ -139,7 +141,7 @@ function Site({ plans }: { plans: Plans }) {
   useEffect(() => {
     if (column) setPanel(table?.id);
   }, [column, table]);
-  const title = path ? `${label(path.from)} to ${label(path.to)}` : table ? label(table) : area?.name;
+  const title = path ? `${label(path.from)} to ${label(path.to)}` : table ? label(table) : route.at === "look" ? "Worth a look" : area?.name;
   useEffect(() => {
     document.title = `${title ? `${title}, ` : ""}${plan.database}`;
   }, [title, plan]);
@@ -205,6 +207,7 @@ function Stage({
   if (route.at === "path") return <NoPath route={route} plan={plan} />;
   if (table) return <Neighbours table={table} plan={plan} showUsers={showUsers} />;
   if (route.at === "area" && area) return <AreaStage area={area} plan={plan} picked={picked} />;
+  if (route.at === "look") return <Look plan={plan} />;
   if (route.at === "plan") {
     const declared = plan.relations.filter((r) => r.certainty === "declared").length;
     const found = plan.relations.length - declared;

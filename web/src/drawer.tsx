@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { areaColor } from "./color";
 import { canCopy, useCopy } from "./copy";
 import { byteSize, counted, label, type Plan, plural, pointsAnywhere, type Relation, rowCount, shortType, type Table } from "./data";
+import { About, keyOf } from "./look";
 import { Name } from "./name";
 import { askForPath } from "./pathask";
 import { areaHref, tableHref } from "./route";
@@ -36,6 +37,7 @@ export function Drawer({
   const readers = plan.readBy.get(table.id) ?? [];
   const users = [...new Set(into.map((r) => r.from)), ...readers];
   const anywhere = pointsAnywhere(table);
+  const findings = plan.findings.filter((f) => f.table === table.id);
   const pointsTo = new Set(out.map((r) => r.to)).size;
   const facts: [string, string | null | undefined | false][] = [
     ["Kind", table.kind !== "table" && `${table.kind[0]?.toUpperCase()}${table.kind.slice(1)}`],
@@ -93,6 +95,15 @@ export function Drawer({
           )}
         </dl>
 
+        <Section title="Worth a look" count={findings.length} closed>
+          <ul className="findings">
+            {findings.map((f) => (
+              <li key={keyOf(f)}>
+                <About finding={f} plan={plan} />
+              </li>
+            ))}
+          </ul>
+        </Section>
         <Section title="Used by" id="pointed-to-by" note={counted(plan, users)} count={users.length}>
           <DeleteRule relations={into} name={table.name} />
           <Links relations={into} plan={plan} side="from" />

@@ -1,5 +1,5 @@
 /** Made-up databases, in the shape of data/schema.json, small enough to read and awkward where it matters. */
-import type { Column, Relation, Table } from "../src/data";
+import type { Column, Finding, Relation, Table } from "../src/data";
 
 interface Database {
   version: number;
@@ -9,6 +9,7 @@ interface Database {
   tables: Table[];
   relations: Relation[];
   enums: { name: string; values: string[] }[];
+  findings: Finding[];
 }
 
 const full = (name: string) => (name.includes(".") ? name : `public.${name}`);
@@ -18,7 +19,7 @@ const full = (name: string) => (name.includes(".") ? name : `public.${name}`);
  * by area. ">" is a foreign key, "~" a link groundplan found, "<a,b" the tables a view reads.
  */
 function database(name: string, areas: Record<string, string[]>): Database {
-  const db: Database = { version: 1, database: name, areas: [], startHere: [], tables: [], relations: [], enums: [] };
+  const db: Database = { version: 1, database: name, areas: [], startHere: [], tables: [], relations: [], enums: [], findings: [] };
   for (const [area, lines] of Object.entries(areas)) {
     const id = area.toLowerCase().replaceAll(" ", "-");
     const tables: string[] = [];
@@ -99,6 +100,30 @@ export const shop = database("shop", {
   Staff: ["staff: name", "shifts: staff_id>staff", "badges: staff_id>staff"],
   "Other tables": ["schema_migrations: version", "settings: value"],
 });
+
+/** The shop, with something of every kind to look at, and row counts to put them in order. */
+export const untidy = ((): Database & { rows: Record<string, number> } => {
+  const db = structuredClone(shop);
+  const index = (table: string, name: string, columns: string, rest = "") => {
+    const definition = `CREATE INDEX ${name} ON public.${table} USING btree (${columns})${rest}`;
+    db.tables.find((t) => t.name === table)?.indexes.push({ name, columns: columns.split(", "), definition });
+  };
+  index("orders", "orders_customer", "customer_id");
+  index("orders", "orders_customer_placed", "customer_id, placed_at");
+  index("refunds", "refunds_open", "order_id", " WHERE (reason IS NULL)");
+  db.findings = [
+    { kind: "unindexed-foreign-key", table: "public.badges", columns: ["staff_id"], to: "public.staff" },
+    { kind: "redundant-index", table: "public.orders", index: "orders_customer", coveredBy: "orders_customer_placed" },
+    { kind: "unindexed-foreign-key", table: "public.refunds", columns: ["order_id"], to: "public.orders", index: "refunds_open" },
+    { kind: "no-primary-key", table: "public.schema_migrations", index: "one_version", columns: ["version"] },
+    { kind: "no-primary-key", table: "public.settings" },
+    { kind: "unindexed-foreign-key", table: "public.shifts", columns: ["staff_id"], to: "public.staff" },
+    ...["addresses", "categories", "coupons", "customer_notes", "customer_tags", "order_items", "payments", "price_changes", "product_photos", "products", "staff", "suppliers"].map(
+      (t): Finding => ({ kind: "redundant-index", table: `public.${t}`, index: `${t}_one`, coveredBy: `${t}_two` }),
+    ),
+  ];
+  return { ...db, rows: { "public.refunds": 2_400_000, "public.shifts": 310, "public.badges": -1 } };
+})();
 
 /** One area too large to show at once, and a table that hundreds of others use. */
 export const large = database("large", {

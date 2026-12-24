@@ -6,7 +6,7 @@ build: web ## Build ./groundplan with the web app inside
 web: ## Build the web app into the Go package that serves it
 	cd web && pnpm install --frozen-lockfile && pnpm build
 
-test: ## Unit tests. Set GROUNDPLAN_TEST_DSNS to also measure accuracy on real databases
+test: ## Unit tests. Set GROUNDPLAN_TEST_DSNS to also compare with real databases
 	go test ./...
 
 e2e: web ## Browser tests of the built app. Once before: cd web && pnpm exec playwright install chromium webkit
