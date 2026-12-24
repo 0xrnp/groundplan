@@ -1,0 +1,451 @@
+import { expect, type Locator, type Page, test as base } from "@playwright/test";
+import { awkward, empty, large, schemas, shop } from "./databases";
+
+/** Opens a page of a database once its first drawing has settled. */
+type Open = (db: { database: string }, hash?: string) => Promise<void>;
+
+const test = base.extend<{ open: Open; expectErrors: boolean }>({
+  expectErrors: [false, { option: true }],
+  open: async ({ page, expectErrors }, use) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await use(async (db, hash = "") => {
+      await page.route("**/data/schema.json", (r) => r.fulfill({ json: db }));
+      await page.route("**/data/stats.json", (r) => r.fulfill({ json: { serverVersion: "18", tables: {} } }));
+      await page.goto(`/${hash}`);
+      await page.locator(".tile, .card, .area-list li, .message").first().waitFor();
+      await settled(page);
+    });
+    if (!expectErrors) expect(errors, "errors on the page").toEqual([]);
+  },
+});
+
+const table = (id: string) => `#/table/${encodeURIComponent(id)}`;
+const card = (page: Page, id: string) => page.locator(`.card[data-table="${id.replaceAll('"', '\\"')}"]`);
+const tile = (page: Page, id: string) => page.locator(`.tile[data-area="${id}"]`);
+const camera = (page: Page) => page.locator(".layer").evaluate((e) => e.style.transform);
+const hash = (page: Page) => decodeURIComponent(new URL(page.url()).hash);
+
+/** Waits until the camera and the tables have stopped gliding. */
+async function settled(page: Page) {
+  let last = "";
+  let same = 0; // One equal reading can be a busy machine between two frames.
+  await expect
+    .poll(
+      async () => {
+        const now = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".layer, .card")].map((e) => JSON.stringify(e.getBoundingClientRect())).join());
+        same = now === last ? same + 1 : 0;
+        last = now;
+        return same;
+      },
+      { intervals: [100] },
+    )
+    .toBeGreaterThanOrEqual(3);
+}
+
+async function box(l: Locator) {
+  const b = await l.boundingBox();
+  if (!b) throw new Error("it is not on screen");
+  return b;
+}
+
+/** Tables that are not wholly inside the canvas. */
+const cutOff = (page: Page) =>
+  page.evaluate(() => {
+    const c = document.querySelector(".canvas")?.getBoundingClientRect();
+    if (!c) return ["no canvas"];
+    return [...document.querySelectorAll<HTMLElement>(".card")]
+      .filter((e) => {
+        const r = e.getBoundingClientRect();
+        return r.left < c.left - 1 || r.right > c.right + 1 || r.top < c.top || r.bottom > c.bottom + 1;
+      })
+      .map((e) => e.dataset.table);
+  });
+
+async function zoom(page: Page, at: Locator, by: number, times: number) {
+  const b = await box(at);
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < times; i++) {
+    await page.mouse.wheel(0, by);
+    await page.waitForTimeout(20);
+  }
+  await page.keyboard.up("Control");
+}
+
+test.describe("the map", () => {
+  test("counts tables and views apart", async ({ page, open }) => {
+    await open(shop);
+    await expect(page.locator(".title p")).toContainText("20 tables and 2 views in 5 areas");
+    await expect(page.locator(".dots a.view")).toHaveCount(2);
+  });
+
+  test("shows only the pointed area's links, and lets go when it scrolls away", async ({ page, open }) => {
+    await open(shop);
+    await tile(page, "orders").hover();
+    await expect(tile(page, "staff")).toHaveClass(/dim/);
+    await expect(tile(page, "customers")).toHaveClass(/near/);
+    await page.mouse.wheel(0, 1500);
+    await expect(tile(page, "orders")).not.toBeInViewport({ ratio: 0.9 });
+    await expect(page.locator(".road.lit")).toHaveCount(0);
+  });
+
+  test("names tables and fits its tiles on a large database", async ({ page, open }) => {
+    await open(large);
+    await expect(page.locator(".canvas")).toHaveClass(/far/);
+    await expect(tile(page, "hub").getByRole("link", { name: "projects", exact: true })).toBeVisible();
+    const spilling = await page.locator(".tile").evaluateAll((all) => all.filter((t) => t.scrollHeight > t.clientHeight + 1).length);
+    expect(spilling).toBe(0);
+  });
+
+  test("comes back to where it was left", async ({ page, open }) => {
+    await open(large);
+    for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Zoom in" }).click();
+    await settled(page);
+    const was = await camera(page);
+    await page.locator('.sidebar a[data-area="events"]').click();
+    await card(page, "public.events").waitFor();
+    await page.goBack();
+    await page.locator(".tile").first().waitFor();
+    await expect.poll(() => camera(page)).toBe(was);
+  });
+});
+
+test.describe("moving between levels", () => {
+  test("map, area, a table picked in it, its own page, and back up with Escape", async ({ page, open }) => {
+    await open(shop);
+    await tile(page, "orders").getByRole("link", { name: "Orders", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Orders" })).toBeVisible();
+    await card(page, "public.payments").click();
+    await expect(page.locator(".drawer h1")).toHaveText("payments");
+    await expect(page.locator(".card")).toHaveCount(7);
+    await page.getByRole("link", { name: "Show only what it links to" }).click();
+    await expect(page).toHaveTitle("payments, shop");
+    await expect.poll(() => hash(page)).toBe("#/table/public.payments");
+    // Twice quickly goes up twice.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => hash(page)).toBe("#/area/orders");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".tile")).toHaveCount(5);
+  });
+
+  test("zooming on enters an area, and out leaves it", async ({ page, open }) => {
+    await open(shop);
+    await zoom(page, tile(page, "orders"), -60, 14);
+    await expect.poll(() => hash(page)).toBe("#/area/orders");
+    await card(page, "public.orders").waitFor();
+    await settled(page);
+    await zoom(page, page.locator(".canvas"), 60, 24);
+    await expect(page.locator(".tile")).toHaveCount(5);
+  });
+
+  test("nothing stops the flight into an area", async ({ page, open }) => {
+    await open(shop);
+    await tile(page, "orders").getByRole("link", { name: "Orders", exact: true }).click();
+    await page.keyboard.press("Tab");
+    await page.mouse.wheel(0, 100);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await expect.poll(() => hash(page)).toBe("#/area/orders");
+    await expect(card(page, "public.orders")).toBeVisible();
+  });
+
+  test("closing a table lets go of it", async ({ page, open }) => {
+    await open(shop, "#/area/orders/public.orders");
+    await page.getByRole("link", { name: "Close orders" }).click();
+    await expect(page.locator(".drawer")).toHaveCount(0);
+    await page.mouse.move(800, 5);
+    await expect(page.locator(".card.dim, .card.soft, .link.lit")).toHaveCount(0);
+  });
+
+  test("tables glide from one page to the next", async ({ page, open }) => {
+    await open(shop, table("public.orders"));
+    await card(page, "public.customers").evaluate((e) => e.setAttribute("data-same", "yes"));
+    await card(page, "public.customers").click();
+    await expect(page.locator(".card.focus")).toHaveAttribute("data-table", "public.customers");
+    await expect(card(page, "public.customers")).toHaveAttribute("data-same", "yes");
+  });
+
+  test("a link to a dropped table says so", async ({ page, open }) => {
+    await open(shop, table("public.gone"));
+    await expect(page.getByRole("heading", { name: "Nothing here is called public.gone" })).toBeVisible();
+  });
+});
+
+test.describe("diagrams", () => {
+  test("an area opens whole, at every level of detail, and remembers the level", async ({ page, open }) => {
+    await open(shop, "#/area/orders");
+    expect(await cutOff(page)).toEqual([]);
+    await expect(page.locator(".card .row")).toHaveCount(0);
+    await page.getByRole("button", { name: "All columns" }).click();
+    const orders = shop.tables.find((t) => t.name === "orders");
+    await expect(card(page, "public.orders").locator(".row")).toHaveCount(orders?.columns.length ?? 0);
+    await page.getByRole("button", { name: "Keys" }).click();
+    await expect(card(page, "public.orders").locator(".row", { hasText: "status" })).toHaveCount(0);
+    await page.locator('.sidebar a[data-area="staff"]').click();
+    await expect(card(page, "public.shifts").locator(".row").first()).toBeVisible();
+  });
+
+  test("linked tables of other areas join on request", async ({ page, open }) => {
+    await open(shop, "#/area/orders");
+    await page.getByRole("button", { name: /^Add 3 linked tables from other areas/ }).click();
+    await expect(card(page, "public.products")).toBeVisible();
+    await expect(page.locator('[role="alert"]')).toHaveCount(0);
+    await card(page, "public.products").click();
+    await expect.poll(() => hash(page)).toBe("#/area/catalog/public.products");
+  });
+
+  test("a large area starts with its main tables, and one from the sidebar joins them", async ({ page, open }) => {
+    await open(large, "#/area/events");
+    await expect(page.locator(".card")).toHaveCount(30);
+    await page.locator('.sidebar a[data-table="public.event_kind_99"]').click();
+    await expect(page.locator(".card")).toHaveCount(31);
+    await settled(page);
+    await expect(card(page, "public.event_kind_99")).toBeInViewport({ ratio: 0.99 });
+    await page.getByRole("button", { name: "Show all" }).click();
+    await expect(page.locator(".card")).toHaveCount(111);
+    await page.getByRole("button", { name: "Show everything" }).click();
+    await settled(page);
+    expect(await cutOff(page)).toEqual([]);
+  });
+
+  test("a table's page shows every table it points to, and who uses it", async ({ page, open }) => {
+    await open(shop, table("public.orders"));
+    const main = await box(page.locator(".card.focus"));
+    for (const id of ["customers", "addresses", "coupons"]) expect((await box(card(page, `public.${id}`))).x).toBeGreaterThan(main.x);
+    for (const id of ["order_items", "refunds", "payments"]) expect((await box(card(page, `public.${id}`))).x).toBeLessThan(main.x);
+    // Only lines that touch it, not the ones between its neighbours.
+    await expect(page.locator("g.link")).toHaveCount(3 + 4 + 2);
+  });
+
+  test("a dragged table takes its lines along, and tidies up", async ({ page, open }) => {
+    await open(shop, "#/area/orders");
+    const orders = card(page, "public.orders");
+    const lines = () => page.locator("g.link > path:first-child").evaluateAll((all) => all.map((p) => p.getAttribute("d")).join());
+    const [was, drawn, view] = [await box(orders), await lines(), await camera(page)];
+    await page.mouse.move(was.x + 20, was.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(was.x + 120, was.y + 90, { steps: 8 });
+    await page.mouse.up();
+    await settled(page);
+    const now = await box(orders);
+    expect(now.x - was.x).toBeCloseTo(100, -1);
+    expect(now.y - was.y).toBeCloseTo(80, -1);
+    expect(await lines()).not.toBe(drawn);
+    expect(await camera(page)).toBe(view);
+    await expect(page.locator(".drawer")).toHaveCount(0);
+    await page.getByRole("button", { name: "Tidy up" }).click();
+    expect(await lines()).toBe(drawn);
+  });
+
+  test("a shaky click is still a click", async ({ page, open }) => {
+    await open(shop, "#/area/orders");
+    const b = await box(card(page, "public.orders"));
+    await page.mouse.move(b.x + 20, b.y + 10);
+    await page.mouse.down();
+    for (let i = 0; i < 10; i++) await page.mouse.move(b.x + 20 + (i % 2) * 2, b.y + 10 + (i % 3 ? 1 : 0));
+    await page.mouse.up();
+    await expect(page.locator(".drawer h1")).toHaveText("orders");
+  });
+
+  test("names stay whole when zoomed out", async ({ page, open }) => {
+    await open(large, "#/area/events");
+    for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Zoom out" }).click();
+    await expect(page.locator(".canvas")).toHaveClass(/far/);
+    const cut = await page.locator(".card strong span").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
+    expect(cut).toEqual([]);
+  });
+});
+
+test.describe("when the layout engine breaks", () => {
+  test.use({ expectErrors: true });
+
+  test("a drawing that fails says so and leaves a way on", async ({ page, open }) => {
+    await page.route("**/elk-worker*", (r) => r.fulfill({ contentType: "text/javascript", body: "onmessage = () => { throw new Error('broken') }" }));
+    await open(shop);
+    await page.goto(`/${table("public.orders")}`);
+    await expect(page.getByRole("alert")).toContainText("This diagram could not be drawn");
+    await expect(page.getByRole("button", { name: "Names" })).toBeVisible();
+  });
+});
+
+test.describe("pointing at things", () => {
+  test("a column lights its own line, from the panel and from the diagram", async ({ page, open }) => {
+    await open(shop, table("public.orders"));
+    await page.locator(".columns li", { hasText: "customer_id" }).hover();
+    await expect(page.locator(".link.one")).toHaveCount(1);
+    await expect(page.locator(".card.focus .row.spotted")).toContainText("customer_id");
+    await expect(card(page, "public.addresses")).toHaveClass(/dim/);
+    await page.locator(".card.focus .row", { hasText: "coupon_id" }).hover();
+    await expect(page.locator(".columns .spotted")).toContainText("coupon_id");
+  });
+
+  test("a line says what it joins, and why when no key declares it", async ({ page, open }) => {
+    await open(shop, table("public.orders"));
+    const reach = page.locator(".link.guess .reach").first();
+    await reach.dispatchEvent("pointerover", { pointerType: "mouse", bubbles: true });
+    await reach.dispatchEvent("pointermove", { pointerType: "mouse", clientX: 500, clientY: 400, bubbles: true });
+    await expect(page.locator(".tip")).toContainText("orders.coupon_id points to coupons.id");
+    await expect(page.locator(".tip")).toContainText("no foreign key: coupon_id is named after coupons");
+    await expect(page.locator(".link.one")).toHaveCount(1);
+  });
+
+  test("a table that is not on the diagram changes nothing", async ({ page, open }) => {
+    await open(shop, "#/area/customers/public.customers");
+    await page.mouse.move(800, 5);
+    const faded = await page.locator(".card.soft").count();
+    await page.locator("#pointed-to-by li", { hasText: "payments" }).hover(); // It lives in another area.
+    await expect(page.locator(".card.soft")).toHaveCount(faded);
+    await expect(page.locator(".card.dim")).toHaveCount(0);
+    await expect(page.locator(".card.focus")).not.toHaveClass(/dim|soft/);
+  });
+});
+
+test.describe("the panel", () => {
+  test("starts with who uses the table and what deleting a row does", async ({ page, open }) => {
+    await open(shop, table("public.customers"));
+    const first = page.locator(".drawer details").first();
+    await expect(first.locator("h2")).toHaveText("Used by");
+    await expect(first.locator(".n")).toHaveText("4 tables and 1 view");
+    await expect(first.locator(".rule")).toHaveText("Deleting a customers row is blocked while 2 of these tables point to it. It would also change rows in 1 more.");
+    await expect(first.locator("li", { hasText: "customer_tags" })).toContainText("deletes these rows too");
+    await expect(first.locator(".chips a")).toHaveAttribute("href", "#/table/public.active_customers");
+  });
+
+  test("names each key, and columns that can point anywhere", async ({ page, open }) => {
+    await open(shop, table("public.payments"));
+    await expect(page.locator(".drawer")).toContainText("fk_payments_order_id");
+    await expect(page.locator(".drawer")).toContainText("payable_id points to a different table per row. payable_type says which.");
+  });
+
+  test("keeps a table that hundreds use readable", async ({ page, open }) => {
+    await open(large, table("public.projects"));
+    const users = page.locator("#pointed-to-by");
+    await expect(users.locator(".n")).toHaveText("331 tables");
+    await expect(users.locator(".relations > li")).toHaveCount(8);
+    await users.getByLabel("Filter these tables").fill("event kind 9");
+    await expect(users.locator(".relations > li")).toHaveCount(8);
+    await users.getByLabel("Filter these tables").fill("event_kind_99");
+    await expect(users.locator(".relations > li")).toHaveCount(1);
+  });
+
+  test("filters columns and copies the name", async ({ page, open, browserName, context }) => {
+    if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await open(shop, table("public.orders"));
+    await page.getByLabel("Filter columns").fill("_at");
+    await expect(page.locator(".columns li")).toHaveCount(3);
+    await page.getByLabel("Filter columns").fill("zzz");
+    await expect(page.getByText("No column has “zzz” in its name or type.")).toBeVisible();
+    await page.getByRole("button", { name: "Copy the name orders" }).click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  });
+});
+
+test.describe("search and help", () => {
+  test("words match in any order, and a column is brought into view", async ({ page, open }) => {
+    await open(shop);
+    await page.keyboard.press("/");
+    await page.keyboard.type("payment order");
+    await expect(page.locator("#hits li").first()).toContainText("orders_payments_audit");
+    await page.getByRole("combobox").fill("orders voided");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".columns .found")).toContainText("voided_at");
+    await expect(page.locator(".columns .found")).toBeInViewport();
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("zzzz");
+    await expect(page.locator("dialog [role=status]")).toHaveText("No table or column matches “zzzz”.");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+  });
+
+  test("? explains the page, or what is under the mouse", async ({ page, open }) => {
+    await open(shop);
+    await page.mouse.move(800, 5);
+    await page.keyboard.press("?");
+    await expect(page.locator(".help h2")).toHaveText("The shop database");
+    await expect(page.locator(".help h2")).toBeFocused();
+    await page.keyboard.press("Escape");
+    expect(hash(page)).toBe("");
+    await tile(page, "orders").hover();
+    await page.keyboard.press("?");
+    await expect(page.locator(".help h2")).toHaveText("Orders");
+    await page.keyboard.press("?");
+    await expect(page.locator(".help[open]")).toHaveCount(0);
+    await page.goto(`/${table("public.orders")}`);
+    await card(page, "public.customers").hover();
+    await page.keyboard.press("?");
+    await expect(page.locator(".help .about")).toContainText("4 other tables point to it");
+  });
+});
+
+test.describe("grouping by schema", () => {
+  test("a database organised in schemas opens that way, with the links between them", async ({ page, open }) => {
+    await open(schemas);
+    await expect(page.locator(".title p")).toContainText("9 tables and 3 views in 4 schemas");
+    await expect(page.locator('.sidebar a[data-area="schema:reports"] small')).toHaveText("3 views");
+    await page.mouse.move(800, 5);
+    expect(await page.locator(".road").count()).toBeGreaterThan(2);
+    await tile(page, "schema:sales").getByRole("link", { name: "sales", exact: true }).click();
+    await expect(card(page, "sales.orders").locator("strong")).toHaveText("orders");
+    await page.getByRole("button", { name: /linked tables from other schemas/ }).click();
+    await expect(card(page, "people.person").locator("strong")).toHaveText("people.person");
+    await page.getByRole("button", { name: "Areas" }).click();
+    await expect(tile(page, "stock")).toBeVisible();
+    await page.reload();
+    await expect(tile(page, "stock")).toBeVisible();
+  });
+
+  test("one schema offers no choice, whatever was saved", async ({ page, open }) => {
+    await page.addInitScript(() => localStorage.setItem("groundplan-group shop", "schema"));
+    await open(shop);
+    await expect(page.locator(".tile")).toHaveCount(5);
+    await expect(page.getByRole("button", { name: "Schemas" })).toHaveCount(0);
+  });
+});
+
+test.describe("awkward databases", () => {
+  for (const [id, lines] of [
+    ["public.hub", 13],
+    ["public.twin", 3],
+    ['public.we/ird "name" é%', 1],
+    ["public.nothing", 0],
+  ] as const) {
+    test(`draws every line of ${id}`, async ({ page, open }) => {
+      await open(awkward, table(id));
+      await expect(page.locator(".drawer h1")).toHaveText(id.replace("public.", ""));
+      await expect(page.locator("g.link")).toHaveCount(lines);
+      await expect(page.locator(".apart")).toHaveCount(0);
+    });
+  }
+
+  test("an empty database, and one whose data is missing at first", async ({ page, open }) => {
+    await open(empty);
+    await expect(page.getByRole("heading", { name: "empty has no tables yet" })).toBeVisible();
+    await page.unroute("**/data/schema.json");
+    await page.route("**/data/schema.json", (r) => r.fulfill({ status: 500 }), { times: 1 });
+    await page.reload();
+    await expect(page.getByRole("alert")).toContainText("could not be loaded");
+    await page.route("**/data/schema.json", (r) => r.fulfill({ json: shop }));
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.locator(".tile")).toHaveCount(5);
+  });
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("areas are a list, the panel folds, and help opens over the page", async ({ page, open }) => {
+    await open(shop);
+    await expect(page.locator(".area-list li")).toHaveCount(5);
+    await page.keyboard.press("?");
+    await expect(page.locator(".help h2")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Tables", exact: true }).click();
+    await page.locator('.sidebar a[data-area="orders"]').click();
+    await expect(page.locator(".sidebar")).toBeHidden();
+    await page.goto(`/${table("public.orders")}`);
+    await expect(page.locator(".drawer .body")).toBeHidden();
+    await page.getByRole("button", { name: "Details" }).click();
+    await expect(page.locator(".drawer .body")).toBeVisible();
+  });
+});

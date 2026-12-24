@@ -1,0 +1,209 @@
+import { KeyRound, Link2, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { areaColor } from "./color";
+import { counted, isView, label, type Plan, plural, rowCount, type Table } from "./data";
+import type { Route } from "./route";
+
+const list = (names: string[]) =>
+  names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/** What the reader is pointing at when they press ?, else what the page is about. */
+interface Subject {
+  table?: string;
+  area?: string;
+}
+
+function subjectOf(route: Route): Subject {
+  const under = [...document.querySelectorAll<HTMLElement>("[data-table]:hover, [data-area]:hover")].at(-1)?.dataset;
+  if (under?.table) return { table: under.table };
+  if (under?.area) return { area: under.area };
+  if (route.at === "table") return { table: route.id };
+  if (route.at === "area") return { area: route.id, table: route.table };
+  return {};
+}
+
+function names(plan: Plan, ids: Iterable<string>, most: number): string[] {
+  return [...new Set(ids)]
+    .sort((a, b) => (plan.pointedBy.get(b) ?? 0) - (plan.pointedBy.get(a) ?? 0) || a.localeCompare(b))
+    .slice(0, most)
+    .flatMap((id) => plan.table.get(id) ?? [])
+    .map(label);
+}
+
+function AboutTable({ table, plan }: { table: Table; plan: Plan }) {
+  const users = (plan.in.get(table.id) ?? []).map((r) => r.from).filter((id) => id !== table.id);
+  const to = (plan.out.get(table.id) ?? []).map((r) => r.to).filter((id) => id !== table.id);
+  const n = plan.pointedBy.get(table.id) ?? 0;
+  const rows = rowCount(plan.stats[table.id]);
+  const guesses = (plan.out.get(table.id) ?? []).filter((r) => r.certainty !== "declared").length;
+  return (
+    <>
+      <h2 tabIndex={-1}>{label(table)}</h2>
+      {table.comment && <p>{table.comment}</p>}
+      <p>
+        {isView(table) ? "A view: a saved query that looks like a table" : "A table"} in {plan.area.get(table.area)?.name}, with{" "}
+        {plural(table.columns.length, "column")}
+        {!isView(table) && rows ? ` and ${rows}` : ""}.
+      </p>
+      {n > 0 ? (
+        <p>
+          {plural(n, "other table")} {n === 1 ? "points" : "point"} to it, such as {list(names(plan, users, 3))}. Changing or deleting a row here can
+          affect them.
+        </p>
+      ) : (
+        <p>No other table points to it, so other tables do not depend on its rows.</p>
+      )}
+      {to.length > 0 && <p>Each of its rows can point to {list(names(plan, to, 4))}{new Set(to).size > 4 ? " and more" : ""}.</p>}
+      {table.readsFrom && <p>It reads from {list(names(plan, table.readsFrom, 4))}{table.readsFrom.length > 4 ? " and more" : ""}.</p>}
+      {guesses > 0 && <p>{plural(guesses, "of its links has", "of its links have")} no foreign key. The panel says why each one is likely.</p>}
+    </>
+  );
+}
+
+function AboutArea({ id, plan }: { id: string; plan: Plan }) {
+  const area = plan.area.get(id);
+  if (!area) return null;
+  const near = [...(plan.areaLinks.get(id) ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const main = area.tables.filter((t) => plan.pointedBy.has(t)).slice(0, 3);
+  return (
+    <>
+      <h2 tabIndex={-1}>{area.name}</h2>
+      <p>
+        {plan.unit === "schema"
+          ? `A schema of this database: a named folder its authors put ${counted(plan, area.tables)} in.`
+          : `An area of ${counted(plan, area.tables)}. groundplan put them together because they link to each other or have similar names.`}
+      </p>
+      {main.length > 0 && <p>Its most used tables are {list(names(plan, main, 3))}. Start with those.</p>}
+      {near.length > 0 && <p>It is linked most to {list(near.map(([a]) => plan.area.get(a)?.name ?? a))}.</p>}
+    </>
+  );
+}
+
+function AboutMap({ plan }: { plan: Plan }) {
+  const start = plan.startHere.slice(0, 3).map((s) => s.table);
+  return (
+    <>
+      <h2 tabIndex={-1}>The {plan.database} database</h2>
+      <p>
+        Each tile is {plan.unit === "schema" ? "a schema, a named folder of tables" : "an area, a group of tables that belong together"}. Each small
+        square in it is one table.
+      </p>
+      {start.length > 0 && <p>Most of the database depends on {list(names(plan, start, 3))}, so they are a good place to start.</p>}
+    </>
+  );
+}
+
+const marks: { mark: ReactNode; text: string }[] = [
+  { mark: <i className="square strong" />, text: "A table. The stronger the square, the more tables depend on it." },
+  {
+    mark: (
+      <svg viewBox="0 0 44 14" className="mark-line">
+        <path d="M2 7H42M2 2L11 7L2 12M36 2V12" />
+      </svg>
+    ),
+    text: "A foreign key: many rows on the forked side point to one row on the barred side.",
+  },
+  {
+    mark: (
+      <svg viewBox="0 0 44 14" className="mark-line guess">
+        <path d="M2 7H42" strokeDasharray="6 5" />
+      </svg>
+    ),
+    text: "A link groundplan found. The database does not declare it, so check the reason given.",
+  },
+  {
+    mark: (
+      <svg viewBox="0 0 44 14" className="mark-line">
+        <path d="M2 7H42" strokeDasharray="1 5" strokeLinecap="round" />
+      </svg>
+    ),
+    text: "A view reads that table.",
+  },
+  { mark: <KeyRound />, text: "The primary key: the column that identifies each row." },
+  { mark: <Link2 />, text: "A column that points to another table." },
+];
+
+const keys: [string[], string][] = [
+  [["/"], "Find a table or column"],
+  [["?"], "Explain what you are pointing at, or this page"],
+  [["Esc"], "Go back up a level"],
+  [["Scroll"], "Move around"],
+  [["Pinch", "Ctrl scroll"], "Zoom. Keep going to enter an area, or to leave it"],
+  [["Drag a table"], "Move it; its lines follow"],
+  [["+", "−", "0"], "Zoom in, zoom out, show everything"],
+];
+
+export function Help({ plan, route }: { plan: Plan; route: Route }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [subject, setSubject] = useState<Subject>({});
+  const show = (s: Subject) => {
+    flushSync(() => setSubject(s)); // The heading has to be there before focus goes to it.
+    dialog.current?.showModal();
+    dialog.current?.querySelector("h2")?.focus(); // Start at the explanation, not the close button.
+    dialog.current?.scrollTo(0, 0);
+  };
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => {
+      if (e.key !== "?" || e.metaKey || e.ctrlKey || (e.target as Element | null)?.closest?.("input, textarea, [contenteditable]")) return;
+      if (dialog.current?.open) dialog.current.close();
+      else if (!document.querySelector("dialog[open]")) show(subjectOf(route));
+      e.preventDefault();
+    };
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  });
+  const table = subject.table ? plan.table.get(subject.table) : undefined;
+  return (
+    <>
+      <button type="button" className="ask" onClick={() => show(subjectOf(route))}>
+        <span>What is this?</span>
+        <kbd>?</kbd>
+      </button>
+      {/* biome-ignore lint: a click on the backdrop closes it; Escape does the same from the keyboard. */}
+      <dialog ref={dialog} className="help" aria-label="Help" onClick={(e) => e.target === dialog.current && dialog.current.close()}>
+        <div>
+          <button type="button" className="icon" aria-label="Close help" onClick={() => dialog.current?.close()}>
+            <X />
+          </button>
+          <section className={`about ${areaColor(plan, table?.area ?? subject.area)}`}>
+            {table ? <AboutTable table={table} plan={plan} /> : subject.area ? <AboutArea id={subject.area} plan={plan} /> : <AboutMap plan={plan} />}
+          </section>
+          <section>
+            <h3>What the marks mean</h3>
+            <ul className="marks">
+              {marks.map((m) => (
+                <li key={m.text}>
+                  <span aria-hidden="true">{m.mark}</span>
+                  {m.text}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section>
+            <h3>Getting around</h3>
+            <ul className="keys">
+              {keys.map(([k, what]) => (
+                <li key={what}>
+                  <span>
+                    {k.map((one) => (
+                      <kbd key={one}>{one}</kbd>
+                    ))}
+                  </span>
+                  {what}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section>
+            <h3>Where this comes from</h3>
+            <p>
+              groundplan read the structure of the database in a read-only transaction. It never reads the rows. Postgres's own tables and those
+              added by extensions are left out, and a partitioned table is shown once.
+            </p>
+          </section>
+        </div>
+      </dialog>
+    </>
+  );
+}

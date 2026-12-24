@@ -1,0 +1,191 @@
+// Command groundplan draws a map of a Postgres database for people who have never seen it.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/0xrnp/groundplan/internal/areas"
+	"github.com/0xrnp/groundplan/internal/infer"
+	"github.com/0xrnp/groundplan/internal/introspect"
+	"github.com/0xrnp/groundplan/internal/model"
+	"github.com/0xrnp/groundplan/internal/site"
+)
+
+const usage = `groundplan draws a map of a Postgres database for people who have never seen it.
+
+  groundplan open  [flags] [connection string]   look at it in your browser
+  groundplan build [flags] [connection string]   write it as a website to host or commit
+
+The connection string looks like postgres://user:password@host:5432/database. Leave it out to
+use $DATABASE_URL, which also keeps the password out of your shell history.
+
+groundplan reads the structure only, in a read-only transaction. It never reads your rows.
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "groundplan:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(out, usage)
+		return nil
+	}
+	// Arguments are never repeated in a message: a misplaced one may be a connection string.
+	cmd := args[0]
+	if cmd != "open" && cmd != "build" {
+		return errors.New("start with open or build, as in: groundplan open postgres://user:password@host:5432/database")
+	}
+	fs := flag.NewFlagSet("groundplan "+cmd, flag.ContinueOnError)
+	history := fs.Bool("query-history", false, "also find relations in the queries pg_stat_statements has seen")
+	dir, port, quiet, regroup := new(string), new(int), new(bool), new(bool)
+	if cmd == "build" {
+		dir = fs.String("o", "groundplan-site", "folder to write the website to")
+		regroup = fs.Bool("regroup", false, "work out the areas afresh instead of keeping the ones in the folder")
+	} else {
+		port = fs.Int("port", 7432, "port to open on this computer")
+		quiet = fs.Bool("no-browser", false, "do not open a browser")
+	}
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintf(out, "groundplan %s [flags] [connection string]\n\n", cmd)
+		fs.SetOutput(out)
+		fs.PrintDefaults()
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("a flag is wrong or has no value; see groundplan %s --help", cmd)
+	}
+	dsn := fs.Arg(0)
+	if dsn == "" {
+		dsn = os.Getenv("DATABASE_URL")
+	}
+	if dsn == "" {
+		return errors.New("give a connection string, or set DATABASE_URL")
+	}
+	if fs.NArg() > 1 {
+		return errors.New("give one connection string, after the flags")
+	}
+
+	var previous []model.Area
+	if cmd == "build" && !*regroup {
+		var err error
+		if previous, err = site.PreviousAreas(*dir); err != nil {
+			return fmt.Errorf("read the existing map (use --regroup to start over): %w", err)
+		}
+	}
+	data, err := load(ctx, dsn, *history, previous)
+	if err != nil {
+		return err
+	}
+	summary(out, data.Schema)
+	if cmd == "build" {
+		if err := site.Write(*dir, *data); err != nil {
+			return fmt.Errorf("write the website: %w", err)
+		}
+		fmt.Fprintf(out, "Wrote the website to %s. Host that folder anywhere, or commit it.\n", *dir)
+		return nil
+	}
+	return serve(ctx, out, *data, *port, !*quiet)
+}
+
+func load(ctx context.Context, dsn string, history bool, previous []model.Area) (*site.Data, error) {
+	res, err := introspect.Read(ctx, dsn, introspect.Options{QueryHistory: history})
+	if err != nil {
+		return nil, err
+	}
+	if res.OwnQueriesOnly {
+		fmt.Fprintln(os.Stderr, "groundplan: only this user's own queries could be read; the pg_read_all_stats role shows the rest")
+	}
+	s := &res.Schema
+	s.Relations = append(s.Relations, infer.Relations(s, res.Queries)...)
+	if s.Relations == nil {
+		s.Relations = []model.Relation{}
+	}
+	if s.Tables == nil {
+		s.Tables = []model.Table{}
+	}
+	byID := map[string]*model.Table{}
+	for i := range s.Tables {
+		byID[s.Tables[i].ID] = &s.Tables[i]
+	}
+	for i := range s.Relations {
+		r := &s.Relations[i]
+		r.OneToOne = byID[r.From].UniqueOn(r.FromColumns...)
+	}
+	areas.Assign(s, previous)
+	return &site.Data{Schema: s, Stats: &res.Stats}, nil
+}
+
+func summary(out io.Writer, s *model.Schema) {
+	declared, found := 0, 0
+	for _, r := range s.Relations {
+		if r.Certainty == model.Declared {
+			declared++
+		} else {
+			found++
+		}
+	}
+	views := 0
+	for i := range s.Tables {
+		if s.Tables[i].IsView() {
+			views++
+		}
+	}
+	fmt.Fprintf(out, "%s: %d tables and %d views in %d areas, %d foreign keys, %d more relations found.\n",
+		s.Database, len(s.Tables)-views, views, len(s.Areas), declared, found)
+}
+
+func serve(ctx context.Context, out io.Writer, data site.Data, port int, browser bool) error {
+	h, err := site.Handler(data)
+	if err != nil {
+		return err
+	}
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return fmt.Errorf("port %d is not free; choose another with --port: %w", port, err)
+	}
+	url := "http://" + l.Addr().String()
+	fmt.Fprintf(out, "Open %s (Ctrl-C to stop)\n", url)
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(l) }()
+	if browser {
+		openBrowser(url)
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		stop, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		return srv.Shutdown(stop)
+	}
+}
+
+// openBrowser is a convenience: the address is already printed if it fails.
+func openBrowser(url string) {
+	name := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		name = "open"
+	}
+	if cmd := exec.Command(name, url); cmd.Start() == nil {
+		go cmd.Wait() //nolint:errcheck
+	}
+}

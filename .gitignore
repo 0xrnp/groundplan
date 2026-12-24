@@ -1,0 +1,8 @@
+node_modules/
+/groundplan
+/groundplan-site/
+internal/site/dist/*
+!internal/site/dist/.gitkeep
+.DS_Store
+web/test-results/
+web/playwright-report/
