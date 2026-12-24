@@ -5,7 +5,6 @@ build: web ## Build ./groundplan with the web app inside
 
 web: ## Build the web app into the Go package that serves it
 	cd web && pnpm install --frozen-lockfile && pnpm build
-	touch internal/site/dist/.gitkeep
 
 test: ## Unit tests. Set GROUNDPLAN_TEST_DSNS to also measure accuracy on real databases
 	go test ./...

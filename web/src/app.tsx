@@ -7,7 +7,10 @@ import { Drawer } from "./drawer";
 import { Erd } from "./erd";
 import { loadFonts } from "./measure";
 import { Overview } from "./overview";
-import { areaHref, currentRoute, type Route, useRoute } from "./route";
+import { findPaths, type Step } from "./path";
+import { askForPath } from "./pathask";
+import { PathPanel } from "./pathpanel";
+import { areaHref, currentRoute, type Route, tableHref, useRoute } from "./route";
 import { Sidebar } from "./sidebar";
 import { setSpot } from "./spot";
 
@@ -80,6 +83,7 @@ function useGrouping(plans: Plans, route: Route): [Grouping, (by: Grouping) => v
 function upFrom(route: Route, plan: Plan): string | undefined {
   if (route.at === "plan") return undefined;
   if (route.at === "area") return route.table ? areaHref(route.id) : "#/";
+  if (route.at === "path") return tableHref(route.id);
   const area = plan.table.get(route.id)?.area;
   return area ? areaHref(area, route.id) : "#/";
 }
@@ -92,10 +96,16 @@ function Site({ plans }: { plans: Plans }) {
   const picked = route.at === "area" && route.table && inArea?.tables.includes(route.table) ? plan.table.get(route.table) : undefined;
   const alone = route.at === "table" ? plan.table.get(route.id) : undefined;
   const table = alone ?? picked;
+  const ends = route.at === "path" ? { from: plan.table.get(route.id), to: plan.table.get(route.to) } : undefined;
+  const paths = useMemo(() => (ends?.from && ends.to ? findPaths(ends.from.id, ends.to.id, plan) : []), [ends?.from, ends?.to, plan]);
+  const choice = route.at === "path" && paths[route.choice] ? route.choice : 0;
+  const path = ends?.from && ends.to && paths[choice] ? { from: ends.from, to: ends.to, steps: paths[choice].steps } : undefined;
   const area = inArea ?? plan.area.get(alone?.area ?? "");
+  const open = table ?? path?.from;
+  const panelled = open !== undefined;
   const [menu, setMenu] = useState(false); // Only matters on a narrow screen, where the sidebar is a sheet.
   const up = upFrom(route, plan);
-  const place = `${route.at} ${route.at === "plan" ? by : route.id} ${picked?.id ?? ""}`;
+  const place = `${route.at} ${route.at === "plan" ? by : route.id} ${picked?.id ?? ""} ${route.at === "path" ? route.to : ""}`;
   const before = useRef({ place, table: table?.id, area: area?.id });
   const cameFrom = before.current.area;
   // Arriving somewhere starts reading there, instead of back at the top of the sidebar.
@@ -103,28 +113,33 @@ function Site({ plans }: { plans: Plans }) {
     if (before.current.place !== place) {
       const closed = before.current.table;
       const back = !table && closed ? document.querySelector<HTMLElement>(`.card[data-table="${CSS.escape(closed)}"]`) : null;
-      (back ?? document.querySelector<HTMLElement>(table ? ".drawer [data-arrive]" : "[data-arrive]"))?.focus({ preventScroll: true });
+      (back ?? document.querySelector<HTMLElement>(panelled ? ".drawer [data-arrive]" : "[data-arrive]"))?.focus({ preventScroll: true });
       setSpot(null); // Safari treats this focus like the keyboard's, which would light the table up again.
     }
     before.current = { place, table: table?.id, area: area?.id };
-  }, [place, table, area]);
+  }, [place, table, area, panelled]);
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (e.key === "p" && open && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target as Element | null)?.closest?.("input")) {
+        e.preventDefault(); // Or the letter lands in the search box it opens.
+        askForPath(open, plan);
+      }
+      if (e.key !== "Escape") return;
       // From the address, not the last drawn page, so pressing it twice quickly goes up twice.
       const to = upFrom(currentRoute(), plan);
       if (to) location.hash = to;
     };
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);
-  }, [plan]);
+  }, [plan, open]);
   // On a phone the panel starts as a header; this is the table whose panel is open.
   const column = route.at === "table" ? route.column : undefined;
   const [panel, setPanel] = useState(column && table?.id);
   useEffect(() => {
     if (column) setPanel(table?.id);
   }, [column, table]);
-  const title = table ? label(table) : area?.name;
+  const title = path ? `${label(path.from)} to ${label(path.to)}` : table ? label(table) : area?.name;
   useEffect(() => {
     document.title = `${title ? `${title}, ` : ""}${plan.database}`;
   }, [title, plan]);
@@ -132,7 +147,7 @@ function Site({ plans }: { plans: Plans }) {
   useEffect(() => setMenu(false), [place]);
 
   return (
-    <div className={`app ${table ? "with-drawer" : ""} ${menu ? "with-menu" : ""}`}>
+    <div className={`app ${table || path ? "with-drawer" : ""} ${menu ? "with-menu" : ""}`}>
       <button type="button" className="menu icon" aria-expanded={menu} aria-controls="sidebar" aria-label="Tables" onClick={() => setMenu(!menu)}>
         <PanelLeft />
       </button>
@@ -145,6 +160,7 @@ function Site({ plans }: { plans: Plans }) {
           area={area}
           table={alone}
           picked={picked}
+          path={path}
           cameFrom={cameFrom}
           showUsers={() => {
             flushSync(() => setPanel(table?.id)); // The list has to be on screen to scroll to it.
@@ -152,6 +168,7 @@ function Site({ plans }: { plans: Plans }) {
           }}
         />
       </main>
+      {path && <PathPanel from={path.from} to={path.to} paths={paths} chosen={choice} plan={plan} open={panel === place} setOpen={(open) => setPanel(open ? place : undefined)} />}
       {table && <Drawer key={table.id} table={table} plan={plan} column={column} alone={alone !== undefined} close={up ?? "#/"} open={panel === table.id} setOpen={(open) => setPanel(open ? table.id : undefined)} />}
     </div>
   );
@@ -163,6 +180,7 @@ function Stage({
   area,
   table,
   picked,
+  path,
   cameFrom,
   showUsers,
 }: {
@@ -171,6 +189,7 @@ function Stage({
   area?: Area;
   table?: Table; // The page is about this table only.
   picked?: Table; // This table is open beside its area.
+  path?: { from: Table; to: Table; steps: Step[] };
   cameFrom?: string;
   showUsers: () => void;
 }) {
@@ -182,6 +201,8 @@ function Stage({
       </div>
     );
   }
+  if (path) return <PathStage {...path} plan={plan} />;
+  if (route.at === "path") return <NoPath route={route} plan={plan} />;
   if (table) return <Neighbours table={table} plan={plan} showUsers={showUsers} />;
   if (route.at === "area" && area) return <AreaStage area={area} plan={plan} picked={picked} />;
   if (route.at === "plan") {
@@ -294,6 +315,51 @@ function outsideOf(ids: string[], area: Area, plan: Plan): string[] {
     for (const to of plan.table.get(id)?.readsFrom ?? []) add(to);
   }
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, mostOutside).map(([id]) => id);
+}
+
+/** The chain between two tables, drawn from the first to the last whichever way its keys point. */
+function PathStage({ from, to, steps, plan }: { from: Table; to: Table; steps: Step[]; plan: Plan }) {
+  const links = useMemo(() => steps.map((s) => s.relation), [steps]);
+  const ids = [from.id, ...steps.map((s) => s.to)];
+  return (
+    <>
+      <header className="title">
+        <Trail plan={plan} area={plan.area.get(from.area)}>
+          <a href={tableHref(from.id)}>{label(from)}</a>
+          <strong>to {label(to)}</strong>
+        </Trail>
+        <p>
+          {plural(steps.length, "join")}
+          <button type="button" onClick={() => askForPath(from, plan)}>
+            Go to another table
+          </button>
+        </p>
+      </header>
+      <Erd ids={ids} plan={plan} steps={links} name={`the path from ${label(from)} to ${label(to)}`} />
+    </>
+  );
+}
+
+function NoPath({ route, plan }: { route: Extract<Route, { at: "path" }>; plan: Plan }) {
+  const [from, to] = [plan.table.get(route.id), plan.table.get(route.to)];
+  if (!from || !to) {
+    return (
+      <div className="message">
+        <h1>Nothing here is called {from ? route.to : route.id}</h1>
+        <p>It may have been renamed or dropped since this link was made.</p>
+        <a href="#/">See the whole map</a>
+      </div>
+    );
+  }
+  return (
+    <div className="message">
+      <h1>{from === to ? "Choose two different tables" : `Nothing links ${label(from)} to ${label(to)}`}</h1>
+      <p>A path follows foreign keys and the links groundplan found. Tables that only meet in the application's code do not show one.</p>
+      <button type="button" onClick={() => askForPath(from, plan)}>
+        Go to another table
+      </button>
+    </div>
+  );
 }
 
 const mostUsers = 8;

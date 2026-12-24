@@ -18,7 +18,7 @@ function subjectOf(route: Route): Subject {
   const under = [...document.querySelectorAll<HTMLElement>("[data-table]:hover, [data-area]:hover")].at(-1)?.dataset;
   if (under?.table) return { table: under.table };
   if (under?.area) return { area: under.area };
-  if (route.at === "table") return { table: route.id };
+  if (route.at === "table" || route.at === "path") return { table: route.id };
   if (route.at === "area") return { area: route.id, table: route.table };
   return {};
 }
@@ -127,6 +127,7 @@ const marks: { mark: ReactNode; text: string }[] = [
 const keys: [string[], string][] = [
   [["/"], "Find a table or column"],
   [["?"], "Explain what you are pointing at, or this page"],
+  [["P"], "Find the path from the open table to another"],
   [["Esc"], "Go back up a level"],
   [["Scroll"], "Move around"],
   [["Pinch", "Ctrl scroll"], "Zoom. Keep going to enter an area, or to leave it"],

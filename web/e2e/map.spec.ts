@@ -378,6 +378,81 @@ test.describe("search and help", () => {
   });
 });
 
+test.describe("a path between two tables", () => {
+  const path = (from: string, to: string) => `#/path/public.${from}/public.${to}`;
+
+  test("is asked for from a table, and reads from left to right", async ({ page, open }) => {
+    await open(shop, table("public.refunds"));
+    await page.getByRole("button", { name: "Find the path to another table" }).click();
+    await expect(page.locator(".search h2")).toHaveText("Path from refunds to");
+    await page.keyboard.type("settings");
+    await expect(page.locator("dialog [role=status]")).toHaveText("No chain of links joins settings to refunds.");
+    await page.getByRole("combobox").fill("refunds");
+    await expect(page.locator("dialog [role=status]")).toHaveText("The path starts there. Choose a different table.");
+    await page.getByRole("combobox").fill("customers");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => hash(page)).toBe("#/path/public.refunds/public.customers");
+    await expect(page).toHaveTitle("refunds to customers, shop");
+    await settled(page);
+    const lefts = await Promise.all(["refunds", "orders", "customers"].map(async (t) => (await box(card(page, `public.${t}`))).x));
+    expect(lefts).toEqual(lefts.toSorted((a, b) => a - b));
+    await expect(page.locator(".card")).toHaveCount(3);
+    await expect(page.locator("g.link")).toHaveCount(2);
+    expect(await cutOff(page)).toEqual([]);
+  });
+
+  test("runs left to right against the keys too, and says what each step means", async ({ page, open }) => {
+    await open(shop, path("customers", "refunds"));
+    const lefts = await Promise.all(["customers", "orders", "refunds"].map(async (t) => (await box(card(page, `public.${t}`))).x));
+    expect(lefts).toEqual(lefts.toSorted((a, b) => a - b));
+    await expect(page.locator(".steps li")).toHaveCount(2);
+    await expect(page.locator(".steps li").first()).toContainText("One customers row can have many orders rows.");
+    await page.locator(".steps li").first().hover();
+    await expect(page.locator(".link.one")).toHaveCount(1);
+    await page.getByRole("link", { name: "Start from the other end" }).click();
+    await expect(page.locator(".steps li").first()).toContainText("Each refunds row points to one orders row.");
+  });
+
+  test("gives the SQL, and warns when it pairs rows up", async ({ page, open, browserName, context }) => {
+    if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await open(shop, path("refunds", "customers"));
+    const sql = "select *\nfrom refunds\njoin orders\n  on orders.id = refunds.order_id\njoin customers\n  on customers.id = orders.customer_id";
+    await expect(page.locator(".sql pre")).toHaveText(sql);
+    await expect(page.locator(".caution")).toHaveCount(0);
+    await page.getByRole("button", { name: "Copy SQL" }).click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+    if (browserName === "chromium") expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(sql);
+    await page.goto(`/${path("shifts", "badges")}`);
+    await expect(page.locator(".caution")).toContainText("every shifts row with every badges row of the same staff row");
+  });
+
+  test("offers other routes, and climbs back with Escape", async ({ page, open }) => {
+    await open(shop, path("payments", "customers"));
+    const routes = page.getByRole("navigation", { name: "Routes" }).getByRole("link");
+    expect(await routes.count()).toBeGreaterThan(1);
+    await routes.nth(1).click();
+    await expect(routes.nth(1)).toHaveAttribute("aria-current", "page");
+    await expect(page.locator(".steps")).toContainText(/A guess, no foreign key|orders/);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => hash(page)).toBe("#/table/public.payments");
+    await page.keyboard.press("p");
+    await expect(page.locator(".search h2")).toHaveText("Path from payments to");
+    await expect(page.getByRole("combobox")).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("/");
+    await expect(page.locator(".search h2")).toHaveCount(0); // The question was taken back.
+  });
+
+  test("says when there is none", async ({ page, open }) => {
+    await open(shop, path("refunds", "settings"));
+    await expect(page.getByRole("heading", { name: "Nothing links refunds to settings" })).toBeVisible();
+    await page.goto(`/${path("refunds", "refunds")}`);
+    await expect(page.getByRole("heading", { name: "Choose two different tables" })).toBeVisible();
+    await page.goto(`/${path("refunds", "gone")}`);
+    await expect(page.getByRole("heading", { name: "Nothing here is called public.gone" })).toBeVisible();
+  });
+});
+
 test.describe("grouping by schema", () => {
   test("a database organised in schemas opens that way, with the links between them", async ({ page, open }) => {
     await open(schemas);

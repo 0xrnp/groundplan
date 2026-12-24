@@ -51,6 +51,7 @@ export function Erd({
   focus,
   picked,
   area,
+  steps,
   name,
 }: {
   ids: string[];
@@ -58,9 +59,10 @@ export function Erd({
   focus?: string;
   picked?: string;
   area?: string;
+  steps?: Relation[]; // Only these links: a path from the first table to the last.
   name: string;
 }) {
-  const kind = focus ? "table" : "area";
+  const kind = focus || steps ? "table" : "area";
   const [detail, setDetail] = useState<Detail>(lastDetail[kind]);
   const tip = useTip();
   // The last drawing stays up until the next is ready, so tables can glide from one to the other.
@@ -71,10 +73,10 @@ export function Erd({
 
   useEffect(() => {
     let stale = false;
-    const memory = `${focus ?? ""} ${detail} ${key}`;
+    const memory = `${focus ?? ""} ${steps ? "path" : ""} ${detail} ${key}`;
     // The room left beside the sidebar and panel, under the title and above the toolbar.
-    const room = { w: Math.max(320, innerWidth - (focus ? 712 : 320)), h: Math.max(240, innerHeight - 176) };
-    draw(key.split("\n"), plan, detail, room, { focus, inside: focus ? undefined : area }).then(
+    const room = { w: Math.max(320, innerWidth - (focus || steps ? 712 : 320)), h: Math.max(240, innerHeight - 176) };
+    draw(key.split("\n"), plan, detail, room, { focus, inside: focus ? undefined : area, steps }).then(
       (drawing) => {
         if (stale) return;
         setMoved(dragged.get(memory) ?? nothing);
@@ -89,7 +91,7 @@ export function Erd({
       stale = true;
       setSpot(null);
     };
-  }, [key, plan, detail, focus, area]);
+  }, [key, plan, detail, focus, area, steps]);
 
   const drawing = result?.drawing;
   const memory = result?.memory ?? "";
@@ -125,7 +127,7 @@ export function Erd({
     setMoved(nothing);
   };
   const leave = () => {
-    location.hash = area ? areaHref(area, focus) : "#/";
+    location.hash = steps ? tableHref(ids[0] ?? "") : area ? areaHref(area, focus) : "#/";
   };
 
   const levels = (
@@ -163,7 +165,7 @@ export function Erd({
     );
   }
   // A table of another group opens in its own.
-  const hrefOf = (id: string) => (focus ? tableHref(id) : areaHref(plan.table.get(id)?.area ?? "", id));
+  const hrefOf = (id: string) => (focus || steps ? tableHref(id) : areaHref(plan.table.get(id)?.area ?? "", id));
   const onPaper = (e: MouseEvent) => {
     // A click on empty paper lets go of the picked table.
     if (picked && area && !(e.target as Element).closest("a")) location.hash = areaHref(area);
@@ -175,7 +177,7 @@ export function Erd({
         home={home}
         target={target}
         memory={memory}
-        readable={result?.detail === "names" ? 0.55 : result?.focus ? 0.64 : 0.76}
+        readable={steps ? 0.5 : result?.detail === "names" ? 0.55 : result?.focus ? 0.64 : 0.76}
         largest={1.1}
         label={`Diagram of ${name}`}
         onMove={move}
@@ -183,7 +185,7 @@ export function Erd({
           setSpot(null);
           tip.hide();
         }}
-        onZoomOut={focus ? leave : () => (location.hash = "#/")}
+        onZoomOut={focus || steps ? leave : () => (location.hash = "#/")}
         onZoomInto={(under) => {
           const id = under.closest<HTMLElement>("[data-table]")?.dataset.table;
           if (id && id !== focus) location.hash = tableHref(id);
@@ -206,7 +208,7 @@ export function Erd({
           {lines.map((l) => {
             const { from, to, relation: r } = l;
             const at = spot ?? (main ? { table: main } : null);
-            const on = at !== null && isAt(l, at);
+            const on = at ? isAt(l, at) : steps !== undefined;
             const type = !r ? "reads" : r.certainty === "declared" ? "" : "guess";
             return (
               <g
@@ -233,7 +235,7 @@ export function Erd({
             by={moved.get(c.table.id)}
             plan={plan}
             href={hrefOf(c.table.id)}
-            current={c.table.id === main}
+            current={c.table.id === main || (steps !== undefined && (c.table.id === ids[0] || c.table.id === ids.at(-1)))}
             dim={near === null || near.has(c.table.id) ? "" : spot ? "dim" : "soft"}
             spotted={spot?.table === c.table.id ? spot.column : undefined}
           />

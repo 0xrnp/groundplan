@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Search as SearchIcon } from "lucide-react";
+import { askForTable, useAsk } from "./ask";
 import { areaColor } from "./color";
 import { label, type Plan, plural, type Table } from "./data";
 import { tableHref } from "./route";
@@ -45,7 +46,15 @@ export function Search({ plan }: { plan: Plan }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [text, setText] = useState("");
   const [at, setAt] = useState(0);
-  const { hits, total } = useMemo(() => search(plan, text), [plan, text]);
+  // Asked for a table, it offers only the ones that would do, and no columns.
+  const ask = useAsk();
+  const { hits, total, unfit } = useMemo(() => {
+    if (!ask) return { ...search(plan, text), unfit: undefined };
+    const tables = { ...plan, tables: plan.tables.map((t) => ({ ...t, columns: [] })) };
+    const fit = search({ ...tables, tables: tables.tables.filter((t) => ask.among.has(t.id)) }, text);
+    return { ...fit, unfit: fit.total === 0 ? search(tables, text).hits[0]?.table : undefined };
+  }, [plan, text, ask]);
+  const title = ask?.title ?? "Find a table or column";
 
   const open = () => {
     setText("");
@@ -64,6 +73,18 @@ export function Search({ plan }: { plan: Plan }) {
     return () => removeEventListener("keydown", press);
   }, []);
 
+  useEffect(() => {
+    if (!ask) return;
+    setText("");
+    setAt(0);
+    dialog.current?.showModal();
+  }, [ask]);
+  const choose = ({ table, column }: Hit) => {
+    dialog.current?.close(); // First, since closing also takes back the question.
+    if (ask) ask.choose(table);
+    else location.hash = tableHref(table.id, column);
+  };
+
   const keys = (e: KeyboardEvent) => {
     const move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (move) {
@@ -73,8 +94,7 @@ export function Search({ plan }: { plan: Plan }) {
       document.getElementById(`hit-${next}`)?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter" && hits[at]) {
       e.preventDefault();
-      location.hash = tableHref(hits[at].table.id, hits[at].column);
-      dialog.current?.close();
+      choose(hits[at]);
     }
   };
 
@@ -86,11 +106,12 @@ export function Search({ plan }: { plan: Plan }) {
         <kbd>/</kbd>
       </button>
       {/* biome-ignore lint: a click on the backdrop closes it; Escape does the same from the keyboard. */}
-      <dialog ref={dialog} className="search" aria-label="Find a table or column" onClick={(e) => e.target === dialog.current && dialog.current.close()}>
+      <dialog ref={dialog} className="search" aria-label={title} onClose={() => askForTable(null)} onClick={(e) => e.target === dialog.current && dialog.current.close()}>
+        {ask && <h2>{ask.title}</h2>}
         <input
           type="text"
-          aria-label="Find a table or column"
-          placeholder="customer, order_id, …"
+          aria-label={title}
+          placeholder={ask ? "Type a table's name" : "customer, order_id, …"}
           role="combobox"
           aria-expanded={hits.length > 0}
           aria-controls="hits"
@@ -108,7 +129,9 @@ export function Search({ plan }: { plan: Plan }) {
           {text.trim() === ""
             ? "Type part of a name."
             : total === 0
-              ? `No table or column matches “${text.trim()}”.`
+              ? unfit && ask
+                ? ask.whyNot(unfit)
+                : `No table${ask ? "" : " or column"} matches “${text.trim()}”.`
               : total > most
                 ? `The best ${most} of ${plural(total, "match", "matches")}.`
                 : plural(total, "match", "matches")}
@@ -122,7 +145,16 @@ export function Search({ plan }: { plan: Plan }) {
               aria-selected={i === at}
               className={areaColor(plan, table.area)}
             >
-              <a href={tableHref(table.id, column)} tabIndex={-1} onClick={() => dialog.current?.close()} onPointerMove={() => setAt(i)}>
+              <a href={tableHref(table.id, column)} tabIndex={-1} onClick={(e) => {
+                  if (!ask && (e.metaKey || e.ctrlKey || e.shiftKey)) {
+                    dialog.current?.close(); // It opens in a new tab, as for any link.
+                    return;
+                  }
+                  e.preventDefault();
+                  choose({ table, column });
+                }}
+                onPointerMove={() => setAt(i)}
+              >
                 <strong>{label(table)}</strong>
                 {column && <span>{column}</span>}
                 <small>{plan.area.get(table.area)?.name}</small>

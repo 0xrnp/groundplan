@@ -23,6 +23,9 @@ Press `?` anywhere for an explanation of what you are looking at, or of the tabl
 mouse, and `/` to search. Point at a column to see its link light up, drag a table to move it, and keep
 zooming to go into an area or back out.
 
+With a table open, press `p` to find the path to another one: the joins between them, what each means, the
+SQL to copy, and a warning when a join would count rows more than once.
+
 A database with several schemas can be shown by schema instead of by area, with the links between them.
 
 ## Share it with a team

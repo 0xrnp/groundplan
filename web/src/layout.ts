@@ -223,11 +223,11 @@ export async function draw(
   plan: Plan,
   detail: Detail,
   room: { w: number; h: number },
-  { focus, inside }: { focus?: string; inside?: string }, // The table, or else the group, the page is about.
+  { focus, inside, steps }: { focus?: string; inside?: string; steps?: Relation[] }, // The table, group or path the page is about.
 ): Promise<Drawing> {
-  const across = await arrange(ids, plan, detail, "RIGHT", room, focus, inside);
+  const across = await arrange(ids, plan, detail, "RIGHT", room, focus, inside, steps);
   const scale = (d: Drawing) => Math.min(room.w / d.w, room.h / d.h);
-  if (detail !== "names" || focus || scale(across) >= 1) return across;
+  if (detail !== "names" || focus || steps || scale(across) >= 1) return across;
   const down = await arrange(ids, plan, detail, "DOWN", room, undefined, inside);
   return scale(down) > scale(across) ? down : across;
 }
@@ -240,6 +240,7 @@ async function arrange(
   room: { w: number; h: number },
   focus?: string,
   inside?: string,
+  steps?: Relation[],
 ): Promise<Drawing> {
   const shown = new Set(ids);
   const drawn: Link[] = ids
@@ -248,18 +249,22 @@ async function arrange(
       ...(plan.table.get(id)?.readsFrom ?? []).map((to) => ({ from: id, to })),
     ])
     // A page about one table only draws the lines that touch it.
-    .filter((l) => shown.has(l.to) && (!focus || l.from === focus || l.to === focus));
+    .filter((l) => shown.has(l.to) && (!focus || l.from === focus || l.to === focus))
+    .filter((l) => !steps || (l.relation !== undefined && steps.includes(l.relation)));
   const brief = ids.length > briefFrom;
   const cards = ids
     .flatMap((id) => plan.table.get(id) ?? [])
     .map((t) => {
-      const beside = focus !== undefined && t.id !== focus;
+      const beside = steps !== undefined || (focus !== undefined && t.id !== focus);
       return makeCard(t, t.area === inside ? innerLabel(t, plan) : label(t), plan, drawn, detail, beside || (!focus && brief), beside && detail === "keys");
     });
-  const right = focus ? new Set<string>() : pickRightSide(drawn);
+  const right = focus || steps ? new Set<string>() : pickRightSide(drawn);
+  const order = new Map(ids.map((id, i) => [id, i]));
+  // Whether a line is drawn from what it points to, back to the table that has the column.
+  const flips = (l: Link) => (steps ? (order.get(l.from) ?? 0) > (order.get(l.to) ?? 0) : right.has(l.from));
   const startOf = ({ from, relation }: Link) => (relation && detail !== "names" ? `${from}|${relation.fromColumns[0]}` : `${from}|head`);
   const edges = drawn.map<ElkExtendedEdge>((l, i) =>
-    right.has(l.from)
+    flips(l)
       ? { id: String(i), sources: [`${l.to}|in-right`], targets: [`${startOf(l)}|left`] }
       : { id: String(i), sources: [startOf(l)], targets: [`${l.to}|in`] },
   );
@@ -294,8 +299,7 @@ async function arrange(
     children: cards
       .filter((c) => linked.has(c.table.id))
       .map<ElkNode>((c) => {
-        const left = right.has(c.table.id);
-        const start = (id: string, y?: number) => port(left ? `${id}|left` : id, c, left, y);
+        const start = (id: string, y?: number) => [port(id, c, false, y), port(`${id}|left`, c, true, y)];
         return {
           id: c.table.id,
           width: c.w,
@@ -304,8 +308,8 @@ async function arrange(
           ports: [
             port(`${c.table.id}|in`, c, true),
             port(`${c.table.id}|in-right`, c, false),
-            start(`${c.table.id}|head`),
-            ...c.rows.flatMap((r, i) => (r.type ? [start(`${c.table.id}|${r.column}`, head + 4 + i * line + line / 2)] : [])),
+            ...start(`${c.table.id}|head`),
+            ...c.rows.flatMap((r, i) => (r.type ? start(`${c.table.id}|${r.column}`, head + 4 + i * line + line / 2) : [])),
           ],
         };
       }),
@@ -353,7 +357,7 @@ async function arrange(
       const s = e.sections?.[0];
       if (!link || !s) return [];
       const points = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
-      if (right.has(link.from)) points.reverse(); // Lines always run from the column to what it points to.
+      if (flips(link)) points.reverse(); // Lines always run from the column to what it points to.
       const [a, next] = points;
       const [prev, z] = points.slice(-2);
       if (!a || !next || !prev || !z) return [];

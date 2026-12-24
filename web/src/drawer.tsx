@@ -1,8 +1,10 @@
-import { Check, ChevronRight, ChevronUp, Copy, KeyRound, Waypoints, X } from "lucide-react";
+import { Check, ChevronRight, ChevronUp, Copy, KeyRound, Route, Waypoints, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { areaColor } from "./color";
+import { canCopy, useCopy } from "./copy";
 import { byteSize, counted, label, type Plan, plural, pointsAnywhere, type Relation, rowCount, shortType, type Table } from "./data";
 import { Name } from "./name";
+import { askForPath } from "./pathask";
 import { areaHref, tableHref } from "./route";
 import { linkName, pointsAt, useSpot } from "./spot";
 
@@ -66,11 +68,18 @@ export function Drawer({
         </a>
       </header>
       <div className="body">
-        {!alone && (
-          <a className="action" href={tableHref(table.id)}>
-            <Waypoints aria-hidden="true" /> Show only what it links to
-          </a>
-        )}
+        <div className="actions">
+          {!alone && (
+            <a className="action" href={tableHref(table.id)}>
+              <Waypoints aria-hidden="true" /> Show only what it links to
+            </a>
+          )}
+          {out.length + into.length > 0 && (
+            <button type="button" className="action" onClick={() => askForPath(table, plan)}>
+              <Route aria-hidden="true" /> Find the path to another table
+            </button>
+          )}
+        </div>
         {table.comment && <p className="comment">{table.comment}</p>}
         <dl className="facts">
           {facts.map(
@@ -110,7 +119,10 @@ export function Drawer({
         </Section>
         {table.definition && (
           <Section title="Definition" closed>
-            <pre>{table.definition}</pre>
+            {/* biome-ignore lint: it scrolls sideways, so the keyboard has to reach it. */}
+            <pre tabIndex={0} role="region" aria-label="Definition">
+              {table.definition}
+            </pre>
           </Section>
         )}
         <Code title="Indexes" items={table.indexes} />
@@ -195,20 +207,14 @@ function Columns({ table, plan, byColumn, wanted: found }: { table: Table; plan:
 }
 
 function CopyName({ name }: { name: string }) {
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    if (!done) return;
-    const timer = setTimeout(() => setDone(false), 1500);
-    return () => clearTimeout(timer);
-  }, [done]);
-  // The clipboard needs https or localhost; elsewhere the name can still be selected by hand.
-  if (!navigator.clipboard) return null;
+  const [done, copy] = useCopy();
+  if (!canCopy) return null;
   return (
     <button
       type="button"
       className="icon"
       aria-label={done ? "Copied" : `Copy the name ${name}`}
-      onClick={() => navigator.clipboard.writeText(name).then(() => setDone(true), () => setDone(false))}
+      onClick={() => copy(name)}
     >
       {done ? <Check /> : <Copy />}
     </button>
