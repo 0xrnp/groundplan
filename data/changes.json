@@ -1,0 +1,567 @@
+[
+ {
+  "date": "2026-12-24",
+  "edits": [
+   {
+    "of": "public.catalog_wallet_transactions",
+    "part": "index",
+    "name": "index_catalog_wallet_transactions_on_pending_ongoing_balance",
+    "now": "btree (catalog_wallet_id) WHERE ((allocation_type = 'ongoing_balance'::public.catalog_wallet_transaction_allocation_type) AND (status = 'pending'::public.catalog_wallet_transaction_status))"
+   },
+   {
+    "of": "public.catalog_wallet_transactions",
+    "part": "index",
+    "name": "index_catalog_wallet_transactions_one_pending_ongoing_balance",
+    "was": "unique btree (catalog_wallet_id) WHERE ((allocation_type = 'ongoing_balance'::public.catalog_wallet_transaction_allocation_type) AND (status = 'pending'::public.catalog_wallet_transaction_status))"
+   },
+   {
+    "of": "public.invoices",
+    "part": "column",
+    "name": "credit_purchase_payment_refused",
+    "now": "boolean not null default false"
+   }
+  ]
+ },
+ {
+  "date": "2026-12-23",
+  "edits": [
+   {
+    "of": "public.contracts",
+    "part": "column",
+    "name": "currency",
+    "now": "character varying"
+   }
+  ]
+ },
+ {
+  "date": "2026-12-22",
+  "edits": [
+   {
+    "of": "public.billing_operation_segments",
+    "part": "column",
+    "name": "prepaid_units",
+    "now": "numeric"
+   },
+   {
+    "of": "public.billing_operation_segments",
+    "part": "column",
+    "name": "units",
+    "now": "numeric"
+   },
+   {
+    "of": "public.billing_operation_segments",
+    "part": "column",
+    "name": "units_intervals",
+    "now": "jsonb"
+   },
+   {
+    "of": "public.billing_operations",
+    "part": "column",
+    "name": "units",
+    "now": "numeric"
+   },
+   {
+    "of": "public.billing_operations",
+    "part": "index",
+    "name": "index_pending_units_reconciliations",
+    "now": "btree (billing_at, customer_id) WHERE ((processed_at IS NULL) AND (cancelled_at IS NULL) AND (reason = 'contract_units_change'::public.billing_operation_reason))"
+   },
+   {
+    "of": "public.billing_operations",
+    "part": "index",
+    "name": "index_units_reconciliation_history",
+    "now": "unique btree (contract_rate_card_id, billing_at) WHERE (reason = 'contract_units_change'::public.billing_operation_reason)"
+   },
+   {
+    "of": "public.contract_rate_cards_terms",
+    "part": "column",
+    "name": "reconcile_at",
+    "now": "timestamp(6) without time zone"
+   },
+   {
+    "of": "public.contract_rate_cards_terms",
+    "part": "index",
+    "name": "index_contract_rate_card_terms_by_date",
+    "now": "btree (contract_rate_card_id, effective_date)"
+   },
+   {
+    "of": "public.contract_rate_cards_terms",
+    "part": "index",
+    "name": "index_contract_rate_cards_terms_on_card_and_effective_date",
+    "was": "unique btree (contract_rate_card_id, effective_date)"
+   },
+   {
+    "of": "public.contract_rate_cards_terms",
+    "part": "index",
+    "name": "index_current_contract_rate_card_terms",
+    "now": "unique btree (contract_rate_card_id, effective_date) WHERE (application_timing = 'current_billing_cycle'::public.contract_rate_cards_terms_application_timing)"
+   },
+   {
+    "of": "public.contract_rate_cards_terms",
+    "part": "index",
+    "name": "index_due_units_terms",
+    "now": "btree (reconcile_at) WHERE (reconcile_at IS NOT NULL)"
+   },
+   {
+    "of": "public.contracts_taxes",
+    "now": "table"
+   }
+  ]
+ },
+ {
+  "date": "2026-12-21",
+  "edits": [
+   {
+    "of": "public.exports_credit_notes",
+    "part": "query",
+    "was": "7efce2f48c66",
+    "now": "4b20dc7b1dc8"
+   },
+   {
+    "of": "public.exports_invoices",
+    "part": "column",
+    "name": "wallet_credit_after_tax_amount_cents",
+    "now": "bigint"
+   },
+   {
+    "of": "public.exports_invoices",
+    "part": "column",
+    "name": "wallet_credit_before_tax_amount_cents",
+    "now": "bigint"
+   },
+   {
+    "of": "public.exports_invoices",
+    "part": "query",
+    "was": "7c247733828c",
+    "now": "6bdbbd87f2fe"
+   },
+   {
+    "of": "public.lifetime_usages",
+    "part": "index",
+    "name": "index_lifetime_usages_flagged_invoiced_by_organization",
+    "now": "btree (organization_id, id) WHERE ((deleted_at IS NULL) AND (recalculate_invoiced_usage = true))"
+   },
+   {
+    "of": "public.organization_activation_status",
+    "part": "value",
+    "name": "deactivated",
+    "now": "value"
+   },
+   {
+    "of": "public.organization_deactivation_reason",
+    "now": "enum"
+   },
+   {
+    "of": "public.organizations",
+    "part": "column",
+    "name": "deactivated_at",
+    "now": "timestamp(6) without time zone"
+   },
+   {
+    "of": "public.organizations",
+    "part": "column",
+    "name": "deactivated_by_user_id",
+    "now": "uuid"
+   },
+   {
+    "of": "public.organizations",
+    "part": "column",
+    "name": "deactivation_note",
+    "now": "text"
+   },
+   {
+    "of": "public.organizations",
+    "part": "column",
+    "name": "deactivation_reason",
+    "now": "public.organization_deactivation_reason"
+   },
+   {
+    "of": "public.organizations",
+    "part": "foreign key",
+    "name": "deactivated_by_user_id",
+    "now": "points to public.users (id), and deleting that row clears the column"
+   },
+   {
+    "of": "public.organizations",
+    "part": "index",
+    "name": "index_organizations_on_deactivated_by_user_id",
+    "now": "btree (deactivated_by_user_id)"
+   },
+   {
+    "of": "public.organizations",
+    "part": "check",
+    "name": "check_organizations_on_activation_status",
+    "was": "CHECK (activation_status = 'active'::public.organization_activation_status OR self_serve AND environment = 'production'::public.organization_environment)",
+    "now": "CHECK (activation_status = 'active'::public.organization_activation_status OR environment = 'production'::public.organization_environment AND (self_serve OR activation_status = 'deactivated'::public.organization_activation_status))"
+   },
+   {
+    "of": "public.organizations",
+    "part": "check",
+    "name": "check_organizations_on_deactivation",
+    "now": "CHECK (\nCASE\n    WHEN activation_status = 'deactivated'::public.organization_activation_status THEN deactivation_reason IS NOT NULL AND deactivated_at IS NOT NULL AND (deactivation_reason \u003c\u003e 'other'::public.organization_deactivation_reason OR btrim(COALESCE(deactivation_note, ''::text)) \u003c\u003e ''::text)\n    ELSE deactivation_reason IS NULL AND deactivation_note IS NULL AND deactivated_at IS NULL AND deactivated_by_user_id IS NULL\nEND)"
+   }
+  ]
+ },
+ {
+  "date": "2026-12-18",
+  "edits": [
+   {
+    "of": "public.active_storage_blobs",
+    "part": "index",
+    "name": "index_active_storage_blobs_on_finance_exports",
+    "now": "btree (created_at) WHERE ((filename)::text ~~ '%_finance_export.csv'::text)"
+   },
+   {
+    "of": "public.commitments",
+    "part": "trigger",
+    "name": "record_deletions_on_commitments",
+    "now": "CREATE CONSTRAINT TRIGGER record_deletions_on_commitments AFTER DELETE ON public.commitments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.record_deletion()"
+   },
+   {
+    "of": "public.commitments_taxes",
+    "part": "trigger",
+    "name": "record_deletions_on_commitments_taxes",
+    "now": "CREATE CONSTRAINT TRIGGER record_deletions_on_commitments_taxes AFTER DELETE ON public.commitments_taxes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.record_deletion()"
+   },
+   {
+    "of": "public.exports_commitments",
+    "now": "view"
+   },
+   {
+    "of": "public.exports_commitments_taxes",
+    "now": "view"
+   },
+   {
+    "of": "public.organization_deletion_requests",
+    "part": "column",
+    "name": "versions_cursors",
+    "now": "jsonb not null default '{}'::jsonb"
+   },
+   {
+    "of": "public.organizations",
+    "part": "column",
+    "name": "realtime_usage_ingestion_started_at",
+    "now": "timestamp(6) without time zone"
+   },
+   {
+    "of": "public.organizations",
+    "part": "column",
+    "name": "realtime_usage_serving_starts_at",
+    "now": "timestamp(6) without time zone"
+   }
+  ]
+ },
+ {
+  "date": "2026-12-17",
+  "edits": [
+   {
+    "of": "public.adjusted_fees",
+    "part": "index",
+    "name": "index_adjusted_fees_on_fixed_charge_id",
+    "now": "btree (fixed_charge_id) WHERE (fixed_charge_id IS NOT NULL)"
+   },
+   {
+    "of": "public.billing_segments",
+    "part": "index",
+    "name": "index_billing_segments_on_pricing_unit_id",
+    "now": "btree (pricing_unit_id) WHERE (pricing_unit_id IS NOT NULL)"
+   },
+   {
+    "of": "public.billing_segments",
+    "part": "index",
+    "name": "index_billing_segments_on_rate_card_rate_id",
+    "now": "btree (rate_card_rate_id) WHERE (rate_card_rate_id IS NOT NULL)"
+   },
+   {
+    "of": "public.cached_aggregations",
+    "part": "index",
+    "name": "index_cached_aggregations_on_group_id",
+    "now": "btree (group_id) WHERE (group_id IS NOT NULL)"
+   },
+   {
+    "of": "public.cached_aggregations",
+    "part": "index",
+    "name": "index_cached_aggregations_on_product_filter_id",
+    "now": "btree (product_filter_id) WHERE (product_filter_id IS NOT NULL)"
+   },
+   {
+    "of": "public.cached_aggregations",
+    "part": "index",
+    "name": "index_cached_aggregations_on_product_id",
+    "now": "btree (product_id) WHERE (product_id IS NOT NULL)"
+   },
+   {
+    "of": "public.catalog_wallet_credit_allocations",
+    "part": "index",
+    "name": "index_catalog_wallet_credit_allocations_on_catalog_wallet_id",
+    "now": "btree (catalog_wallet_id)"
+   },
+   {
+    "of": "public.catalog_wallet_credit_allocations",
+    "part": "index",
+    "name": "index_catalog_wallet_credit_allocations_on_product_filter_id",
+    "now": "btree (product_filter_id) WHERE (product_filter_id IS NOT NULL)"
+   },
+   {
+    "of": "public.catalog_wallet_credit_allocations",
+    "part": "index",
+    "name": "index_catalog_wallet_credit_allocations_on_product_id",
+    "now": "btree (product_id) WHERE (product_id IS NOT NULL)"
+   },
+   {
+    "of": "public.catalog_wallet_selectors",
+    "part": "index",
+    "name": "index_catalog_wallet_selectors_on_product_filter_id",
+    "now": "btree (product_filter_id) WHERE (product_filter_id IS NOT NULL)"
+   },
+   {
+    "of": "public.catalog_wallet_selectors",
+    "part": "index",
+    "name": "index_catalog_wallet_selectors_on_product_id",
+    "now": "btree (product_id) WHERE (product_id IS NOT NULL)"
+   },
+   {
+    "of": "public.catalog_wallets",
+    "part": "index",
+    "name": "index_catalog_wallets_on_contract_id",
+    "now": "btree (contract_id)"
+   },
+   {
+    "of": "public.daily_usages",
+    "part": "index",
+    "name": "index_daily_usages_on_contract_rate_card_id",
+    "now": "btree (contract_rate_card_id) WHERE (contract_rate_card_id IS NOT NULL)"
+   },
+   {
+    "of": "public.entitlement_entitlements",
+    "part": "index",
+    "name": "index_entitlement_entitlements_on_contract_id",
+    "now": "btree (contract_id) WHERE (contract_id IS NOT NULL)"
+   },
+   {
+    "of": "public.entitlement_subscription_feature_removals",
+    "part": "index",
+    "name": "index_entitlement_subscription_feature_removals_on_contract_id",
+    "now": "btree (contract_id) WHERE (contract_id IS NOT NULL)"
+   },
+   {
+    "of": "public.integration_mappings",
+    "part": "index",
+    "name": "index_integration_mappings_on_billing_entity_id",
+    "now": "btree (billing_entity_id) WHERE (billing_entity_id IS NOT NULL)"
+   },
+   {
+    "of": "public.membership_roles",
+    "part": "index",
+    "name": "index_membership_roles_on_organization_id",
+    "now": "btree (organization_id)"
+   },
+   {
+    "of": "public.organization_deletion_request_status",
+    "now": "enum"
+   },
+   {
+    "of": "public.organization_deletion_requests",
+    "now": "table"
+   },
+   {
+    "of": "public.organizations",
+    "part": "column",
+    "name": "deletion_requested_at",
+    "now": "timestamp(6) without time zone"
+   },
+   {
+    "of": "public.payment_provider_customers",
+    "part": "index",
+    "name": "index_payment_provider_customers_on_customer_id",
+    "now": "btree (customer_id)"
+   },
+   {
+    "of": "public.plan_rate_cards",
+    "part": "index",
+    "name": "index_plan_rate_cards_on_catalog_plan_id",
+    "now": "btree (catalog_plan_id) WHERE (catalog_plan_id IS NOT NULL)"
+   },
+   {
+    "of": "public.plan_wallet_credit_allocations",
+    "part": "index",
+    "name": "index_plan_wallet_credit_allocations_on_plan_wallet_id",
+    "now": "btree (plan_wallet_id)"
+   },
+   {
+    "of": "public.plan_wallet_credit_allocations",
+    "part": "index",
+    "name": "index_plan_wallet_credit_allocations_on_product_filter_id",
+    "now": "btree (product_filter_id) WHERE (product_filter_id IS NOT NULL)"
+   },
+   {
+    "of": "public.plan_wallet_credit_allocations",
+    "part": "index",
+    "name": "index_plan_wallet_credit_allocations_on_product_id",
+    "now": "btree (product_id) WHERE (product_id IS NOT NULL)"
+   },
+   {
+    "of": "public.plan_wallets",
+    "part": "index",
+    "name": "index_plan_wallets_on_catalog_plan_id",
+    "now": "btree (catalog_plan_id)"
+   },
+   {
+    "of": "public.rate_phases",
+    "part": "index",
+    "name": "index_rate_phases_on_rate_override_id_all",
+    "now": "btree (rate_override_id) WHERE (rate_override_id IS NOT NULL)"
+   },
+   {
+    "of": "public.scim_identities",
+    "part": "index",
+    "name": "index_scim_identities_on_organization_id",
+    "now": "btree (organization_id)"
+   },
+   {
+    "of": "public.usage_monitoring_catalog_wallet_triggered_alerts",
+    "part": "index",
+    "name": "idx_catalog_wallet_triggered_alerts_catalog_wallet_id",
+    "now": "btree (catalog_wallet_id)"
+   },
+   {
+    "of": "public.usage_monitoring_contract_alerts",
+    "part": "index",
+    "name": "idx_contract_alerts_scope_window_unique",
+    "now": "unique btree (organization_id, contract_external_id, alert_type, window_type, product_id, product_filter_id, with_product_filters) NULLS NOT DISTINCT WHERE (deleted_at IS NULL)"
+   },
+   {
+    "of": "public.usage_monitoring_contract_alerts",
+    "part": "index",
+    "name": "idx_contract_alerts_scope_with_filters_unique",
+    "was": "unique btree (organization_id, contract_external_id, alert_type, product_id, product_filter_id, with_product_filters) NULLS NOT DISTINCT WHERE (deleted_at IS NULL)"
+   },
+   {
+    "of": "public.usage_monitoring_contract_alerts",
+    "part": "index",
+    "name": "index_usage_monitoring_contract_alerts_on_organization_id",
+    "now": "btree (organization_id)"
+   },
+   {
+    "of": "public.usage_monitoring_contract_alerts",
+    "part": "index",
+    "name": "index_usage_monitoring_contract_alerts_on_product_filter_id",
+    "now": "btree (product_filter_id) WHERE (product_filter_id IS NOT NULL)"
+   },
+   {
+    "of": "public.usage_monitoring_contract_alerts",
+    "part": "index",
+    "name": "index_usage_monitoring_contract_alerts_on_product_id",
+    "now": "btree (product_id) WHERE (product_id IS NOT NULL)"
+   },
+   {
+    "of": "public.usage_monitoring_contract_triggered_alerts",
+    "part": "index",
+    "name": "index_usage_monitoring_contract_triggered_alerts_on_contract_id",
+    "now": "btree (contract_id)"
+   },
+   {
+    "of": "public.x402_connections",
+    "part": "index",
+    "name": "index_x402_connections_on_organization_id",
+    "now": "btree (organization_id)"
+   },
+   {
+    "of": "public.x402_settlements",
+    "part": "index",
+    "name": "index_x402_settlements_on_subscription_id",
+    "now": "btree (subscription_id) WHERE (subscription_id IS NOT NULL)"
+   },
+   {
+    "of": "public.x402_settlements",
+    "part": "index",
+    "name": "index_x402_settlements_on_wallet_transaction_id",
+    "now": "btree (wallet_transaction_id) WHERE (wallet_transaction_id IS NOT NULL)"
+   }
+  ]
+ },
+ {
+  "date": "2026-12-16",
+  "edits": [
+   {
+    "of": "public.contract_rate_cards",
+    "part": "column",
+    "name": "billing_timezone",
+    "now": "character varying"
+   },
+   {
+    "of": "public.contracts",
+    "part": "column",
+    "name": "awaiting_wallet_refresh",
+    "now": "boolean not null default false"
+   },
+   {
+    "of": "public.contracts",
+    "part": "index",
+    "name": "index_contracts_on_awaiting_wallet_refresh",
+    "now": "btree (id) WHERE (awaiting_wallet_refresh = true)"
+   },
+   {
+    "of": "public.coupons",
+    "part": "column",
+    "name": "allowed_fee_types",
+    "now": "character varying[] not null default '{}'::character varying[]"
+   }
+  ]
+ },
+ {
+  "date": "2026-12-15",
+  "edits": [
+   {
+    "of": "public.billing_operations",
+    "part": "column",
+    "name": "cycle_duration_in_days",
+    "now": "integer"
+   },
+   {
+    "of": "public.billing_operations",
+    "part": "check",
+    "name": "billing_operations_coverage_ended_at_null",
+    "now": "CHECK (coverage_ended_at IS NOT NULL) NOT VALID"
+   },
+   {
+    "of": "public.billing_operations",
+    "part": "check",
+    "name": "billing_operations_coverage_started_at_null",
+    "now": "CHECK (coverage_started_at IS NOT NULL) NOT VALID"
+   },
+   {
+    "of": "public.catalog_wallet_credit_allocations",
+    "part": "column",
+    "name": "next_grant_at",
+    "now": "timestamp(6) without time zone"
+   },
+   {
+    "of": "public.catalog_wallet_credit_allocations",
+    "part": "index",
+    "name": "index_catalog_wallet_credit_allocations_on_next_grant_at",
+    "now": "btree (next_grant_at) WHERE (deleted_at IS NULL)"
+   },
+   {
+    "of": "public.plan_rate_card_billing_scope",
+    "now": "enum"
+   },
+   {
+    "of": "public.plan_rate_cards",
+    "part": "column",
+    "name": "billing_scope",
+    "now": "public.plan_rate_card_billing_scope not null default 'cycle'::public.plan_rate_card_billing_scope"
+   },
+   {
+    "of": "public.usage_monitoring_contract_alert_window_type",
+    "now": "enum"
+   },
+   {
+    "of": "public.usage_monitoring_contract_alerts",
+    "part": "column",
+    "name": "window_type",
+    "now": "public.usage_monitoring_contract_alert_window_type not null default 'contract_interval'::public.usage_monitoring_contract_alert_window_type"
+   }
+  ]
+ }
+]
