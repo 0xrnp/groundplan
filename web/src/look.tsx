@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { areaColor } from "./color";
-import { type Finding, type FindingKind, label, type Plan, rowCount, type Table } from "./data";
+import { type Finding, type FindingKind, label, outsideOf, type Plan, rowCount, type Table } from "./data";
 import { Name } from "./name";
 import { tableHref } from "./route";
 
@@ -113,7 +113,7 @@ export function About({ finding: f, plan, listed }: { finding: Finding; plan: Pl
         <a className="column" href={tableHref(f.table, f.columns?.[0])}>
           {columns}
         </a>
-        {listed ? <> points to {to ? <TableChip table={to} plan={plan} /> : f.to}</> : "."}
+        {listed ? <> points to {to ? <TableChip table={to} plan={plan} known /> : f.to}</> : "."}
         {f.index && (
           <span className="other">
             Only some rows are in <Index name={f.index} table={table} />
@@ -143,10 +143,17 @@ function Index({ name = "", table }: { name?: string; table?: Table }) {
   );
 }
 
-export function TableChip({ table, plan }: { table: Table; plan: Plan }) {
+/** Which database a table is in, when the page does not already say so. */
+export function Outside({ table, plan }: { table: Table; plan: Plan }) {
+  const database = outsideOf(table, plan);
+  return database !== undefined && <> <small className="outside-of">{database}</small></>;
+}
+
+/** known: the text around it already says which database the table is in. */
+export function TableChip({ table, plan, known }: { table: Table; plan: Plan; known?: boolean }) {
   return (
     <a className={`chip ${areaColor(plan, table.area)}`} href={tableHref(table.id)}>
-      <Name>{label(table)}</Name>
+      <Name>{label(table)}</Name>{!known && <Outside table={table} plan={plan} />}
     </a>
   );
 }

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/0xrnp/groundplan/internal/infer"
 	"github.com/0xrnp/groundplan/internal/introspect"
 	"github.com/0xrnp/groundplan/internal/model"
+	"github.com/0xrnp/groundplan/internal/several"
 	"github.com/0xrnp/groundplan/internal/site"
 )
 
@@ -65,6 +67,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("start with open or build, as in: groundplan open postgres://user:password@host:5432/database")
 	}
 	fs := flag.NewFlagSet("groundplan "+cmd, flag.ContinueOnError)
+	databases := fs.String("databases", "", "put several databases of this server on one map, as in orders,billing")
 	history := fs.Bool("query-history", false, "also find relations in the queries pg_stat_statements has seen")
 	dir, port, quiet, regroup := new(string), new(int), new(bool), new(bool)
 	if cmd == "build" {
@@ -96,7 +99,6 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 	var before site.Data
 	var past []model.Change
-	var previous []model.Area
 	if cmd == "build" {
 		var err error
 		if past, err = site.History(*dir); err != nil {
@@ -105,11 +107,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if before, err = site.Previous(*dir); err != nil && !*regroup {
 			return fmt.Errorf("read the existing map (use --regroup to start over): %w", err)
 		}
-		if before.Schema != nil && !*regroup {
-			previous = before.Schema.Areas
-		}
 	}
-	data, err := load(ctx, dsn, *history, previous)
+	keep := before.Schema
+	if *regroup {
+		keep = nil
+	}
+	names := split(*databases)
+	if slices.ContainsFunc(names, func(name string) bool { return strings.Contains(name, "://") || strings.Contains(name, "=") }) {
+		return errors.New("--databases takes names, as in orders,billing; the connection string goes last")
+	}
+	data, err := load(ctx, out, dsn, names, *history, keep)
 	if err != nil {
 		return err
 	}
@@ -117,7 +124,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if cmd == "build" {
 		data.Changes = past
 		if before.Schema != nil {
-			edits := changes.Between(before.Schema, data.Schema, upgraded(before.Stats, data.Stats))
+			was, now, past := several.Comparable(before.Schema, data.Schema, past)
+			edits := changes.Between(was, now, upgraded(before.Stats, data.Stats))
 			data.Changes = changes.Add(past, time.Now().Format(time.DateOnly), edits)
 			changed(out, edits)
 		}
@@ -130,8 +138,46 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	return serve(ctx, out, *data, *port, !*quiet)
 }
 
-func load(ctx context.Context, dsn string, history bool, previous []model.Area) (*site.Data, error) {
-	res, err := introspect.Read(ctx, dsn, introspect.Options{QueryHistory: history})
+// split reads a list such as "orders, billing", without repeats.
+func split(list string) []string {
+	var out []string
+	for name := range strings.SplitSeq(list, ",") {
+		if name = strings.TrimSpace(name); name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// load reads the named databases, or the one the connection string names. If one of several cannot be
+// read there is no map, since half of one would look like a whole one.
+func load(ctx context.Context, out io.Writer, dsn string, names []string, history bool, before *model.Schema) (*site.Data, error) {
+	if len(names) < 2 {
+		name := strings.Join(names, "")
+		res, err := read(ctx, dsn, name, history, before, true)
+		if err != nil {
+			return nil, err
+		}
+		if n := len(res.Others); n > 0 && name == "" {
+			fmt.Fprintf(out, "This server has %s. To see several on one map: --databases %s,%s\n", count(n, "other database"), res.Schema.Database, res.Others[0])
+		}
+		return &site.Data{Schema: &res.Schema, Stats: &res.Stats}, nil
+	}
+	var schemas []*model.Schema
+	var stats []*model.Stats
+	for _, name := range names {
+		res, err := read(ctx, dsn, name, history, before, false)
+		if err != nil {
+			return nil, fmt.Errorf("database %s: %w", name, err)
+		}
+		schemas, stats = append(schemas, &res.Schema), append(stats, &res.Stats)
+	}
+	schema, sizes := several.Join(schemas, stats)
+	return &site.Data{Schema: schema, Stats: sizes}, nil
+}
+
+func read(ctx context.Context, dsn, database string, history bool, before *model.Schema, alone bool) (*introspect.Result, error) {
+	res, err := introspect.Read(ctx, dsn, introspect.Options{Database: database, QueryHistory: history})
 	if err != nil {
 		return nil, err
 	}
@@ -154,9 +200,9 @@ func load(ctx context.Context, dsn string, history bool, previous []model.Area) 
 		r := &s.Relations[i]
 		r.OneToOne = byID[r.From].UniqueOn(r.FromColumns...)
 	}
-	areas.Assign(s, previous)
+	areas.Assign(s, several.Areas(before, s.Database, alone))
 	s.Findings = findings.Of(s)
-	return &site.Data{Schema: s, Stats: &res.Stats}, nil
+	return res, nil
 }
 
 func summary(out io.Writer, s *model.Schema) {
@@ -174,7 +220,11 @@ func summary(out io.Writer, s *model.Schema) {
 			views++
 		}
 	}
-	fmt.Fprintf(out, "%s: %s and %s in %s, %s, %s found.\n", s.Database, count(len(s.Tables)-views, "table"),
+	name := s.Database
+	if n := len(s.Databases); n > 0 {
+		name = count(n, "database")
+	}
+	fmt.Fprintf(out, "%s: %s and %s in %s, %s, %s found.\n", name, count(len(s.Tables)-views, "table"),
 		count(views, "view"), count(len(s.Areas), "area"), count(declared, "foreign key"), count(found, "more relation"))
 }
 

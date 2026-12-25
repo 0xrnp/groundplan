@@ -1,10 +1,10 @@
-import { Eye, KeyRound, Link2, RotateCcw, Table2 } from "lucide-react";
+import { Database, Eye, KeyRound, Link2, RotateCcw, Table2 } from "lucide-react";
 import { type CSSProperties, memo, type MouseEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Canvas } from "./canvas";
 import { areaColor } from "./color";
 import { isView, label, type Plan, plural, type Relation } from "./data";
 import { type Card, type Detail, type Drawing, draw, endMarks, follow, type Line, type Point } from "./layout";
-import { areaHref, tableHref } from "./route";
+import { areaHref, mapHref, tableHref } from "./route";
 import { linkName, pointsAt, setSpot, type Spot, useSpot } from "./spot";
 import { type Over, Tip, useTip } from "./tip";
 
@@ -127,7 +127,7 @@ export function Erd({
     setMoved(nothing);
   };
   const leave = () => {
-    location.hash = steps ? tableHref(ids[0] ?? "") : area ? areaHref(area, focus) : "#/";
+    location.hash = steps ? tableHref(ids[0] ?? "") : area ? areaHref(area, focus) : mapHref(plan.within);
   };
 
   const levels = (
@@ -185,7 +185,7 @@ export function Erd({
           setSpot(null);
           tip.hide();
         }}
-        onZoomOut={focus || steps ? leave : () => (location.hash = "#/")}
+        onZoomOut={focus || steps ? leave : () => (location.hash = mapHref(plan.within))}
         onZoomInto={(under) => {
           const id = under.closest<HTMLElement>("[data-table]")?.dataset.table;
           if (id && id !== focus) location.hash = tableHref(id);
@@ -288,7 +288,7 @@ function Legend({ drawing }: { drawing: Drawing }) {
 
 /** Remembered, because pointing at one table must not redraw a hundred others. */
 const CardView = memo(function CardView({
-  card: { table, name, rows, hidden, x, y, w, h, far },
+  card: { table, name, outside, rows, hidden, x, y, w, h, far },
   by,
   plan,
   href,
@@ -304,11 +304,11 @@ const CardView = memo(function CardView({
   dim: "" | "dim" | "soft";
   spotted?: string; // The column being pointed at.
 }) {
-  const Kind = isView(table) ? Eye : Table2;
+  const Kind = outside ? Database : isView(table) ? Eye : Table2;
   const at = pointsAt({ table: table.id });
   return (
     <a
-      className={`card ${current ? "focus" : ""} ${dim} ${areaColor(plan, table.area)}`}
+      className={`card ${outside ? "outside" : ""} ${current ? "focus" : ""} ${dim} ${areaColor(plan, table.area)}`}
       style={{ left: x + (by?.x ?? 0), top: y + (by?.y ?? 0), width: w, height: h }}
       href={href}
       data-table={table.id}
@@ -320,8 +320,9 @@ const CardView = memo(function CardView({
       onBlur={at.onPointerLeave}
     >
       <strong>
-        <Kind aria-label={isView(table) ? "View" : "Table"} />
+        <Kind aria-label={outside ? "Table in another database" : isView(table) ? "View" : "Table"} />
         <span style={{ "--far": `${far}px` } as CSSProperties}>{name}</span>
+        {outside && <small className="outside-of">{outside}</small>}
       </strong>
       {rows.length + hidden > 0 && (
         <span className="rows">

@@ -188,6 +188,17 @@ func TestFindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The same database, asked for by name through a connection to another one.
+	byName, err := introspect.Read(t.Context(), server, introspect.Options{Database: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if byName.Schema.Database != name || len(byName.Schema.Tables) != len(res.Schema.Tables) || slices.Contains(byName.Others, name) {
+		t.Errorf("asked for %s, got %s with %d tables beside %v", name, byName.Schema.Database, len(byName.Schema.Tables), byName.Others)
+	}
+	if first, err := introspect.Read(t.Context(), server, introspect.Options{}); err != nil || !slices.Contains(first.Others, name) {
+		t.Errorf("a new database is not among the others (%v)", err)
+	}
 	if b, err := json.Marshal(res); err != nil || strings.Contains(string(b), "SECRET") {
 		t.Errorf("a key in a trigger's arguments was read into the map (%v)", err)
 	}

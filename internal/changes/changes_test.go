@@ -146,3 +146,20 @@ func TestAdd(t *testing.T) {
 		t.Errorf("kept %d days, the newest %s", len(long), long[0].Date)
 	}
 }
+
+func TestAKeyDoesNotRepeatItsOwnDatabase(t *testing.T) {
+	joined := func() *model.Schema {
+		s := shop()
+		for i := range s.Tables {
+			s.Tables[i].ID, s.Tables[i].Database = "shop/"+s.Tables[i].ID, "shop"
+		}
+		s.Relations[0].From, s.Relations[0].To = "shop/"+s.Relations[0].From, "shop/"+s.Relations[0].To
+		return s
+	}
+	before := joined()
+	before.Relations = nil
+	edits := Between(before, joined(), false)
+	if len(edits) != 1 || edits[0].Of != "shop/public.orders" || edits[0].Now != "points to public.customers (id)" {
+		t.Errorf("got %+v", edits)
+	}
+}

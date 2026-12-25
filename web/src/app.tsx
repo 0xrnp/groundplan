@@ -2,17 +2,19 @@ import { PanelLeft } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Changed } from "./changed";
+import { BetweenPanel } from "./between";
 import { areaColor } from "./color";
-import { type Area, counted, type Grouping, label, loadPlans, naturalGrouping, type Plan, type Plans, plural, type Table } from "./data";
+import { type Area, type Bridge, counted, type Grouping, label, loadPlans, naturalGrouping, type Plan, type Plans, plural, type Table, within } from "./data";
+import { Databases } from "./databases";
 import { Drawer } from "./drawer";
 import { Erd } from "./erd";
 import { Look } from "./look";
 import { loadFonts } from "./measure";
 import { Overview } from "./overview";
-import { findPaths, type Step } from "./path";
+import { findPaths, lengthOf, type Step } from "./path";
 import { askForPath } from "./pathask";
 import { PathPanel } from "./pathpanel";
-import { areaHref, currentRoute, type Route, tableHref, useRoute } from "./route";
+import { areaHref, betweenHref, currentRoute, mapHref, type Route, tableHref, useRoute } from "./route";
 import { Sidebar } from "./sidebar";
 import { setSpot } from "./spot";
 
@@ -55,46 +57,76 @@ export function App() {
 
 const groupingKey = "groundplan-group";
 
+/** How this database was last shown, or else what suits it. */
+function firstGrouping(plans: Plans): Grouping {
+  if (plans.area.schemas < 2) return "area"; // Nothing to switch between, whatever another database here had saved.
+  try {
+    const saved = localStorage.getItem(`${groupingKey} ${plans.area.database}`);
+    if (saved === "area" || saved === "schema") return saved;
+  } catch {
+    // Storage is blocked; use the natural one.
+  }
+  return naturalGrouping(plans);
+}
+
 function useGrouping(plans: Plans, route: Route): [Grouping, (by: Grouping) => void] {
-  const [chosen, setChosen] = useState<Grouping>(() => {
-    if (plans.area.schemas < 2) return "area"; // Nothing to switch between, whatever another database here had saved.
-    try {
-      const saved = localStorage.getItem(`${groupingKey} ${plans.area.database}`);
-      if (saved === "area" || saved === "schema") return saved;
-    } catch {
-      // Storage is blocked; use the natural one.
-    }
-    return naturalGrouping(plans);
-  });
+  const { database } = plans.area;
+  const [chosen, setChosen] = useState<Record<string, Grouping>>({});
+  const first = useMemo(() => firstGrouping(plans), [plans]);
+  const own = chosen[database] ?? first;
   // A link to a schema shows schemas, whatever was chosen before.
-  const by = route.at === "area" && plans[chosen === "area" ? "schema" : "area"].area.has(route.id) ? (chosen === "area" ? "schema" : "area") : chosen;
-  useEffect(() => setChosen(by), [by]); // Following such a link stays with schemas for this visit.
+  const other = own === "area" ? "schema" : "area";
+  const by = route.at === "area" && plans[other].area.has(route.id) ? other : own;
+  useEffect(() => setChosen((was) => (was[database] === by ? was : { ...was, [database]: by })), [by, database]); // Following such a link stays with schemas for this visit.
   const choose = (next: Grouping) => {
-    setChosen(next);
+    setChosen((was) => ({ ...was, [database]: next }));
     try {
-      localStorage.setItem(`${groupingKey} ${plans.area.database}`, next);
+      localStorage.setItem(`${groupingKey} ${database}`, next);
     } catch {
       // It still changes for this visit.
     }
-    if (route.at === "area") location.hash = "#/"; // That group is not on the other map.
+    if (route.at === "area") location.hash = mapHref(plans.area.within); // That group is not on the other map.
   };
   return [by, choose];
 }
 
-/** One level up: a table's own page, that table picked in its area, the area, the whole map. */
+/** One level up: a table's own page, that table picked in its area, the area, its database, the whole map. */
 function upFrom(route: Route, plan: Plan): string | undefined {
   if (route.at === "plan") return undefined;
-  if (route.at === "look" || route.at === "changes") return "#/";
-  if (route.at === "area") return route.table ? areaHref(route.id) : "#/";
+  if (route.at === "database" || route.at === "between") return mapHref();
+  if (route.at === "look" || route.at === "changes") return mapHref(route.database);
+  if (route.at === "area") return route.table ? areaHref(route.id) : mapHref(plan.within);
   if (route.at === "path") return tableHref(route.id);
   const area = plan.table.get(route.id)?.area;
-  return area ? areaHref(area, route.id) : "#/";
+  return area ? areaHref(area, route.id) : mapHref(plan.within);
 }
 
-function Site({ plans }: { plans: Plans }) {
+/** Which database a page is about, on a map of several. */
+function databaseOf(route: Route, { area, schema, databases }: Plans): string | undefined {
+  if (!databases) return undefined;
+  if (route.at === "database") return databases.databases?.includes(route.id) ? route.id : undefined;
+  if (route.at === "look" || route.at === "changes") return databases.databases?.find((d) => d === route.database);
+  if (route.at === "area") return (area.area.get(route.id) ?? schema.area.get(route.id))?.database;
+  if (route.at === "table" || route.at === "path") return area.table.get(route.id)?.database;
+  return undefined;
+}
+
+function Site({ plans: all }: { plans: Plans }) {
   const route = useRoute();
+  const everything = all.databases; // Only on a map of several.
+  const database = databaseOf(route, all);
+  const only = useMemo(() => {
+    const seen = new Map<string, Plans>();
+    return (name: string) => {
+      const plans = seen.get(name) ?? { area: within(all.area, name), schema: within(all.schema, name) };
+      seen.set(name, plans);
+      return plans;
+    };
+  }, [all]);
+  const inner = useCallback((name: string) => only(name)[firstGrouping(only(name))], [only]);
+  const plans = database === undefined ? all : only(database);
   const [by, regroup] = useGrouping(plans, route);
-  const plan = plans[by];
+  const plan = everything && database === undefined ? everything : plans[by];
   const inArea = route.at === "area" ? plan.area.get(route.id) : undefined;
   const picked = route.at === "area" && route.table && inArea?.tables.includes(route.table) ? plan.table.get(route.table) : undefined;
   const alone = route.at === "table" ? plan.table.get(route.id) : undefined;
@@ -105,12 +137,13 @@ function Site({ plans }: { plans: Plans }) {
   const path = ends?.from && ends.to && paths[choice] ? { from: ends.from, to: ends.to, steps: paths[choice].steps } : undefined;
   const area = inArea ?? plan.area.get(alone?.area ?? "");
   const open = table ?? path?.from;
-  const panelled = open !== undefined;
+  const bridge = route.at === "between" ? plan.bridges.find((b) => b.from === route.from && b.to === route.to) : undefined;
+  const panelled = open !== undefined || bridge !== undefined;
   const [menu, setMenu] = useState(false); // Only matters on a narrow screen, where the sidebar is a sheet.
   const up = upFrom(route, plan);
-  const place = `${route.at} ${"id" in route ? route.id : by} ${picked?.id ?? ""} ${route.at === "path" ? route.to : ""}`;
-  const before = useRef({ place, table: table?.id, area: area?.id });
-  const cameFrom = before.current.area;
+  const place = `${route.at} ${route.at === "between" ? `${route.from}/${route.to}` : "id" in route ? route.id : `${database ?? ""} ${by}`} ${picked?.id ?? ""} ${route.at === "path" ? route.to : ""}`;
+  const before = useRef({ place, table: table?.id, area: area?.id, database });
+  const cameFrom = plan.unit === "database" ? before.current.database : before.current.area;
   // Arriving somewhere starts reading there, instead of back at the top of the sidebar.
   useEffect(() => {
     if (before.current.place !== place) {
@@ -119,8 +152,8 @@ function Site({ plans }: { plans: Plans }) {
       (back ?? document.querySelector<HTMLElement>(panelled ? ".drawer [data-arrive]" : "[data-arrive]"))?.focus({ preventScroll: true });
       setSpot(null); // Safari treats this focus like the keyboard's, which would light the table up again.
     }
-    before.current = { place, table: table?.id, area: area?.id };
-  }, [place, table, area, panelled]);
+    before.current = { place, table: table?.id, area: area?.id, database };
+  }, [place, table, area, database, panelled]);
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
       if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
@@ -152,7 +185,7 @@ function Site({ plans }: { plans: Plans }) {
   useEffect(() => {
     if (column) setPanel(table?.id);
   }, [column, table]);
-  const title = path ? `${label(path.from)} to ${label(path.to)}` : table ? label(table) : route.at === "look" ? "Worth a look" : route.at === "changes" ? "What changed" : area?.name;
+  const title = path ? `${label(path.from)} to ${label(path.to)}` : table ? label(table) : route.at === "look" ? "Worth a look" : route.at === "changes" ? "What changed" : bridge ? `${bridge.from} relies on ${bridge.to}` : area?.name;
   useEffect(() => {
     document.title = `${title ? `${title}, ` : ""}${plan.database}`;
   }, [title, plan]);
@@ -160,13 +193,13 @@ function Site({ plans }: { plans: Plans }) {
   useEffect(() => setMenu(false), [place]);
 
   return (
-    <div className={`app ${table || path ? "with-drawer" : ""} ${menu ? "with-menu" : ""}`}>
+    <div className={`app ${table || path || bridge ? "with-drawer" : ""} ${menu ? "with-menu" : ""}`}>
       <button type="button" className="menu icon" aria-expanded={menu} aria-controls="sidebar" aria-label="Tables" onClick={() => setMenu(!menu)}>
         <PanelLeft />
       </button>
-      <Sidebar plan={plan} route={route} area={area} regroup={regroup} />
+      <Sidebar plan={plan} everything={everything} route={route} area={area} regroup={regroup} />
       {/* One stage for all tables, so moving from table to table glides instead of starting over. */}
-      <main className="stage" key={route.at === "area" ? `area ${route.id}` : `${route.at} ${by}`}>
+      <main className="stage" key={route.at === "area" ? `area ${route.id}` : plan.unit === "database" && (route.at === "plan" || route.at === "between") ? "databases" : `${route.at === "plan" ? "plan" : route.at} ${everything ? (database ?? "") : ""} ${everything && database === undefined ? "" : by}`}>
         <Stage
           route={route}
           plan={plan}
@@ -175,12 +208,14 @@ function Site({ plans }: { plans: Plans }) {
           picked={picked}
           path={path}
           cameFrom={cameFrom}
+          inner={inner}
           showUsers={() => {
             flushSync(() => setPanel(table?.id)); // The list has to be on screen to scroll to it.
             goToUsers();
           }}
         />
       </main>
+      {bridge && <BetweenPanel key={place} bridge={bridge} plan={plan} open={panel === place} setOpen={(open) => setPanel(open ? place : undefined)} />}
       {path && <PathPanel from={path.from} to={path.to} paths={paths} chosen={choice} plan={plan} open={panel === place} setOpen={(open) => setPanel(open ? place : undefined)} />}
       {table && <Drawer key={table.id} table={table} plan={plan} column={column} alone={alone !== undefined} close={up ?? "#/"} open={panel === table.id} setOpen={(open) => setPanel(open ? table.id : undefined)} />}
     </div>
@@ -195,6 +230,7 @@ function Stage({
   picked,
   path,
   cameFrom,
+  inner,
   showUsers,
 }: {
   route: Route;
@@ -204,6 +240,7 @@ function Stage({
   picked?: Table; // This table is open beside its area.
   path?: { from: Table; to: Table; steps: Step[] };
   cameFrom?: string;
+  inner: (database: string) => Plan; // On a map of several, the plan of one of them.
   showUsers: () => void;
 }) {
   if (plan.tables.length === 0) {
@@ -218,20 +255,41 @@ function Stage({
   if (route.at === "path") return <NoPath route={route} plan={plan} />;
   if (table) return <Neighbours table={table} plan={plan} showUsers={showUsers} />;
   if (route.at === "area" && area) return <AreaStage area={area} plan={plan} picked={picked} />;
-  if (route.at === "look") return <Look plan={plan} />;
-  if (route.at === "changes") return <Changed plan={plan} />;
-  if (route.at === "plan") {
-    const declared = plan.relations.filter((r) => r.certainty === "declared").length;
-    const found = plan.relations.length - declared;
+  if (route.at === "look" && route.database === plan.within) return <Look plan={plan} />;
+  if (route.at === "changes" && route.database === plan.within) return <Changed plan={plan} />;
+  if (plan.unit === "database" && (route.at === "plan" || (route.at === "between" && plan.bridges.some((b) => b.from === route.from && b.to === route.to)))) {
+    const links = plan.bridges.reduce((sum, b) => sum + b.links.length, 0);
     return (
       <>
         <header className="title">
           <h1 tabIndex={-1} data-arrive>
-            {plan.database}
+            {plural(plan.areas.length, "database")}
           </h1>
           <p>
-            {counted(plan, [...plan.table.keys()])} in {plural(plan.areas.length, plan.unit)}, with {plural(declared, "foreign key")}
+            {counted(plan, plan.tables.map((t) => t.id))}
+            {links > 0 ? `, and ${plural(links, "link")} between databases that no foreign key can declare` : ". groundplan found no links between them"}
+          </p>
+        </header>
+        <Databases plan={plan} inner={inner} chosen={route.at === "between" ? route : undefined} cameFrom={cameFrom} />
+      </>
+    );
+  }
+  if ((route.at === "plan" || (route.at === "database" && route.id === plan.within)) && plan.unit !== "database") {
+    const links = plan.relations.filter((r) => plan.table.get(r.from)?.database === plan.within);
+    const declared = links.filter((r) => r.certainty === "declared").length;
+    const found = links.length - declared;
+    return (
+      <>
+        <header className="title">
+          <Trail plan={plan} top>
+            <h1 tabIndex={-1} data-arrive>
+              {plan.database}
+            </h1>
+          </Trail>
+          <p className="chips">
+            {counted(plan, plan.tables.map((t) => t.id))} in {plural(plan.areas.length, plan.unit)}, with {plural(declared, "foreign key")}
             {found > 0 && ` and ${plural(found, "more link")} found by groundplan`}
+            <Around plan={plan} />
           </p>
         </header>
         <Overview key={plan.unit} plan={plan} cameFrom={cameFrom} />
@@ -240,7 +298,7 @@ function Stage({
   }
   return (
     <div className="message">
-      <h1>Nothing here is called {route.id}</h1>
+      <h1>{route.at === "between" ? `Nothing links ${route.from} to ${route.to}` : `Nothing here is called ${"id" in route ? route.id : "database" in route ? route.database : ""}`}</h1>
       <p>It may have been renamed or dropped since this link was made.</p>
       <a href="#/">See the whole map</a>
     </div>
@@ -249,13 +307,15 @@ function Stage({
 
 const firstLook = 30;
 const mostOutside = 20;
+const mostAround = 4; // Other databases named in the title.
 let showedOutside = false; // Whether the reader last looked at areas with their outside links.
 
 /** Where you are, from the whole database down. */
-function Trail({ plan, area, children }: { plan: Plan; area?: Area; children?: ReactNode }) {
+function Trail({ plan, area, top, children }: { plan: Plan; area?: Area; top?: boolean; children?: ReactNode }) {
   return (
     <nav className="trail" aria-label="Where you are">
-      <a href="#/">{plan.database}</a>
+      {plan.within !== undefined && <a href={mapHref()}>All databases</a>}
+      {!top && <a href={mapHref(plan.within)}>{plan.database}</a>}
       {area && (
         <a className={areaColor(plan, area.id)} href={areaHref(area.id)}>
           {area.name}
@@ -263,6 +323,30 @@ function Trail({ plan, area, children }: { plan: Plan; area?: Area; children?: R
       )}
       {children}
     </nav>
+  );
+}
+
+/** On a map of several databases, what this one relies on and what relies on it. */
+function Around({ plan }: { plan: Plan }) {
+  const to = plan.bridges.filter((b) => b.from === plan.within);
+  const from = plan.bridges.filter((b) => b.to === plan.within);
+  const chips = (bridges: Bridge[], end: "from" | "to") => (
+    <>
+      {bridges.slice(0, mostAround).map((b) => (
+        <a key={b[end]} className="chip hue-none guess" href={betweenHref(b.from, b.to)} title={plural(b.links.length, "link")}>
+          {b[end]}
+        </a>
+      ))}
+      {bridges.length > mostAround && <a className="chip hue-none guess" href={mapHref()}>{bridges.length - mostAround} more</a>}
+    </>
+  );
+  return (
+    <>
+      {to.length > 0 && <span className="linked">Relies on</span>}
+      {chips(to, "to")}
+      {from.length > 0 && <span className="linked">Used by</span>}
+      {chips(from, "from")}
+    </>
   );
 }
 
@@ -344,7 +428,7 @@ function PathStage({ from, to, steps, plan }: { from: Table; to: Table; steps: S
           <strong>to {label(to)}</strong>
         </Trail>
         <p>
-          {plural(steps.length, "join")}
+          {lengthOf(steps, plan.table)}
           <button type="button" onClick={() => askForPath(from, plan)}>
             Go to another table
           </button>

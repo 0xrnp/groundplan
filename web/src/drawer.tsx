@@ -4,7 +4,7 @@ import { Edits } from "./changed";
 import { areaColor } from "./color";
 import { canCopy, useCopy } from "./copy";
 import { byteSize, counted, dayOf, label, type Plan, plural, pointsAnywhere, type Relation, rowCount, shortType, type Table } from "./data";
-import { About, keyOf } from "./look";
+import { About, keyOf, Outside } from "./look";
 import { Name } from "./name";
 import { askForPath } from "./pathask";
 import { areaHref, tableHref } from "./route";
@@ -38,6 +38,7 @@ export function Drawer({
   const readers = plan.readBy.get(table.id) ?? [];
   const users = [...new Set(into.map((r) => r.from)), ...readers];
   const anywhere = pointsAnywhere(table);
+  const crosses = (r: Relation) => plan.table.get(r.from)?.database !== plan.table.get(r.to)?.database;
   const findings = plan.findings.filter((f) => f.table === table.id);
   const past = plan.changes.map((c) => ({ ...c, edits: c.edits.filter((e) => e.of === table.id) })).filter((c) => c.edits.length > 0);
   const pointsTo = new Set(out.map((r) => r.to)).size;
@@ -116,7 +117,8 @@ export function Drawer({
         </Section>
         <Section title="Used by" id="pointed-to-by" note={counted(plan, users)} count={users.length}>
           <DeleteRule relations={into} name={table.name} />
-          <Links relations={into} plan={plan} side="from" />
+          <Links relations={into.filter((r) => !crosses(r))} plan={plan} side="from" />
+          <Across relations={into.filter(crosses)} plan={plan} side="from" />
           {readers.length > 0 && (
             <>
               <h3>Views that read it</h3>
@@ -125,7 +127,8 @@ export function Drawer({
           )}
         </Section>
         <Section title="Points to" note={plural(pointsTo, "table")} count={pointsTo + anywhere.length}>
-          <Links relations={out} plan={plan} side="to" />
+          <Links relations={out.filter((r) => !crosses(r))} plan={plan} side="to" />
+          <Across relations={out.filter(crosses)} plan={plan} side="to" />
           {anywhere.map((c) => (
             <p key={c.id} className="anywhere">
               <strong>{c.id}</strong> points to a different table per row. {c.type} says which.
@@ -151,6 +154,25 @@ export function Drawer({
         <Code title="Triggers" items={table.triggers} />
       </div>
     </aside>
+  );
+}
+
+/** Links to and from other databases: one line per reason, since the same column often recurs. */
+function Across({ relations, plan, side }: { relations: Relation[]; plan: Plan; side: "from" | "to" }) {
+  if (relations.length === 0) return null;
+  const why = (r: Relation) => `${r.certainty === "likely" ? "Likely" : "Possible"}: ${r.evidence?.join("; ")}.`;
+  return (
+    <div className="across">
+      <h3>{side === "from" ? "From other databases" : "In another database"}, where Postgres cannot check it</h3>
+      <ul>
+        {[...Map.groupBy(relations, why)].map(([reason, same]) => (
+          <li key={reason} {...pointsAt({ table: same[0]?.[side === "from" ? "to" : "from"] ?? "", links: same.map((r) => `${linkName(r.fromColumns)}>${r.to}`) })}>
+            <Chips ids={same.map((r) => r[side])} plan={plan} guess />
+            <p className="why">{reason}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -273,17 +295,17 @@ function Section({
 function Chip({ table, plan, guess }: { table: Table; plan: Plan; guess?: boolean }) {
   return (
     <a className={`chip ${areaColor(plan, table.area)} ${guess ? "guess" : ""}`} href={tableHref(table.id)}>
-      <Name>{label(table)}</Name>
+      <Name>{label(table)}</Name><Outside table={table} plan={plan} />
     </a>
   );
 }
 
-function Chips({ ids = [], plan }: { ids?: string[]; plan: Plan }) {
+function Chips({ ids = [], plan, guess }: { ids?: string[]; plan: Plan; guess?: boolean }) {
   return (
     <p className="chips">
       {ids.map((id) => {
         const t = plan.table.get(id);
-        return t && <Chip key={id} table={t} plan={plan} />;
+        return t && <Chip key={id} table={t} plan={plan} guess={guess} />;
       })}
     </p>
   );

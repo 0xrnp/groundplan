@@ -18,6 +18,7 @@ export interface Table {
   kind: "table" | "view" | "materialized view" | "foreign table";
   comment?: string;
   area: string;
+  database?: string; // On a map of several.
   partitioned?: boolean;
   rowSecurity?: boolean;
   definition?: string;
@@ -72,11 +73,13 @@ export interface Area {
   id: string;
   name: string;
   tables: string[];
+  database?: string; // On a map of several.
 }
 
 interface Schema {
   version: number;
   database: string;
+  databases?: string[]; // When the map covers several.
   areas: Area[];
   startHere: { table: string; reason: string }[];
   tables: Table[];
@@ -93,8 +96,12 @@ export interface TableStat {
 
 /** The schema with the lookups every screen needs. */
 export interface Plan extends Schema {
-  /** What its groups are: areas worked out from the links, or the database's own schemas. */
-  unit: Grouping;
+  /** What its groups are: areas worked out from the links, the database's own schemas, or whole databases. */
+  unit: Grouping | "database";
+  /** On a map of several, the database being looked at. Tables of the others are known, but not listed. */
+  within?: string;
+  /** Links from one database to another, which no foreign key can declare. */
+  bridges: Bridge[];
   /** How many Postgres schemas hold tables. */
   schemas: number;
   table: Map<string, Table>;
@@ -113,6 +120,13 @@ export interface Plan extends Schema {
   changes: Change[];
 }
 
+/** Every link from one database to another. */
+export interface Bridge {
+  from: string;
+  to: string;
+  links: Relation[];
+}
+
 export type Grouping = "area" | "schema";
 
 const supported = 1;
@@ -123,8 +137,8 @@ async function read<T>(file: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** The same database, grouped both ways. */
-export type Plans = Record<Grouping, Plan>;
+/** The same tables, grouped both ways, and on a map of several databases also by database. */
+export type Plans = Record<Grouping, Plan> & { databases?: Plan };
 
 export async function loadPlans(): Promise<Plans> {
   const [schema, stats, changes] = await Promise.all([
@@ -137,22 +151,65 @@ export async function loadPlans(): Promise<Plans> {
     throw new Error(`schema.json is format ${schema.version}, and this page reads up to ${supported}`);
   }
   schema.findings ??= []; // A folder written before there were any.
-  return { area: index(schema, stats.tables, changes, "area"), schema: index(bySchema(schema), stats.tables, changes, "schema") };
+  return {
+    area: index(schema, stats.tables, changes, "area"),
+    schema: index(bySchema(schema), stats.tables, changes, "schema"),
+    ...(schema.databases ? { databases: index(byDatabase(schema, schema.databases), stats.tables, changes, "database") } : {}),
+  };
 }
 
 export const schemaGroup = (name: string) => `schema:${name}`;
+export const databaseGroup = (name: string) => `database:${name}`;
+
+/** The tables' IDs, those that most others point to first. */
+function byUse(s: Schema, tables: Table[]): string[] {
+  const used = new Map([...Map.groupBy(s.relations, (r) => r.to)].map(([id, rs]) => [id, new Set(rs.map((r) => r.from)).size]));
+  return tables.map((t) => t.id).sort((a, b) => (used.get(b) ?? 0) - (used.get(a) ?? 0) || a.localeCompare(b));
+}
 
 function bySchema(s: Schema): Schema {
-  const used = new Map([...Map.groupBy(s.relations, (r) => r.to)].map(([id, rs]) => [id, new Set(rs.map((r) => r.from)).size]));
-  const groups = [...Map.groupBy(s.tables, (t) => t.schema)].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  // Two databases can both have a catalogue schema.
+  const own = (t: Table) => schemaGroup(t.database === undefined ? t.schema : `${t.database}/${t.schema}`);
+  const groups = [...Map.groupBy(s.tables, own)].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
   return {
     ...s,
-    tables: s.tables.map((t) => ({ ...t, area: schemaGroup(t.schema) })),
-    areas: groups.map(([name, tables]) => ({
-      id: schemaGroup(name),
-      name,
-      tables: tables.map((t) => t.id).sort((a, b) => (used.get(b) ?? 0) - (used.get(a) ?? 0) || a.localeCompare(b)),
+    tables: s.tables.map((t) => ({ ...t, area: own(t) })),
+    areas: groups.map(([id, tables]) => ({ id, name: tables[0]?.schema ?? "", database: tables[0]?.database, tables: byUse(s, tables) })),
+  };
+}
+
+function byDatabase(s: Schema, names: string[]): Schema {
+  return {
+    ...s,
+    tables: s.tables.map((t) => ({ ...t, area: databaseGroup(t.database ?? "") })),
+    areas: names.map((name) => ({ id: databaseGroup(name), name, tables: byUse(s, s.tables.filter((t) => t.database === name)) })),
+  };
+}
+
+/** Which of these databases an ID starts with. A name can hold a slash too, so the longest one that fits is meant. */
+export const databaseIn = (id: string, names: string[] = []): string | undefined =>
+  names.filter((n) => id.startsWith(`${n}/`)).sort((a, b) => b.length - a.length)[0];
+
+/** The part of a map of several that is about one database. All links stay, since a path can lead through the others. */
+export function within(plan: Plan, database: string): Plan {
+  const mine = (id: string) => databaseIn(id, plan.databases) === database;
+  const tables = plan.tables.filter((t) => t.database === database);
+  const areas = plan.areas.filter((a) => a.database === database);
+  const own = new Set(areas.map((a) => a.id));
+  return {
+    ...plan,
+    database,
+    within: database,
+    areas,
+    areaLinks: new Map([...plan.areaLinks].filter(([a]) => own.has(a)).flatMap(([a, to]) => {
+      const near = [...to].filter(([b]) => own.has(b));
+      return near.length > 0 ? [[a, new Map(near)] as const] : [];
     })),
+    tables,
+    schemas: new Set(tables.map((t) => t.schema)).size,
+    startHere: plan.startHere.filter((s) => mine(s.table)),
+    findings: plan.findings.filter((f) => mine(f.table)),
+    changes: plan.changes.map((c) => ({ ...c, edits: c.edits.filter((e) => mine(e.of)) })).filter((c) => c.edits.length > 0),
   };
 }
 
@@ -163,7 +220,7 @@ export function naturalGrouping({ schema }: Plans): Grouping {
   return filled.length >= 3 && largest < schema.tables.length * 0.8 ? "schema" : "area";
 }
 
-function index(s: Schema, stats: Record<string, TableStat>, changes: Change[], unit: Grouping): Plan {
+function index(s: Schema, stats: Record<string, TableStat>, changes: Change[], unit: Plan["unit"]): Plan {
   const table = new Map(s.tables.map((t) => [t.id, t]));
   const out = Map.groupBy(s.relations, (r) => r.from);
   const into = Map.groupBy(s.relations, (r) => r.to);
@@ -196,11 +253,17 @@ function index(s: Schema, stats: Record<string, TableStat>, changes: Change[], u
       }
     }
   }
-  return { ...s, unit, schemas: new Set(s.tables.map((t) => t.schema)).size, table, out, in: into, readBy, pointedBy, areaLinks, stats, changes, area: new Map(s.areas.map((a) => [a.id, a])) };
+  const home = (id: string) => table.get(id)?.database ?? "";
+  const across = Map.groupBy(s.relations.filter((r) => home(r.from) !== home(r.to)), (r) => `${home(r.from)}/${home(r.to)}`);
+  const bridges = [...across.values()].flatMap((links) => (links[0] ? [{ from: home(links[0].from), to: home(links[0].to), links }] : []));
+  return { ...s, unit, bridges, schemas: new Set(s.tables.map((t) => t.schema)).size, table, out, in: into, readBy, pointedBy, areaLinks, stats, changes, area: new Map(s.areas.map((a) => [a.id, a])) };
 }
 
 /** The name people use: the schema is only shown when it is not public. */
-export const label = (t: Table) => (t.schema === "public" ? t.name : t.id);
+export const label = (t: Table) => (t.schema === "public" ? t.name : `${t.schema}.${t.name}`);
+
+/** The database a table is in, when that is not the one being looked at. */
+export const outsideOf = (t: Table, plan: Plan): string | undefined => (t.database === plan.within ? undefined : t.database);
 
 /** The name of a table where its group is already clear: inside a schema, the schema goes without saying. */
 export const innerLabel = (t: Table, plan: Plan) => (plan.unit === "schema" ? t.name : label(t));

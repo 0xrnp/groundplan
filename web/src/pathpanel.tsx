@@ -2,9 +2,9 @@ import { ArrowLeftRight, Check, ChevronUp, Copy, X } from "lucide-react";
 import { useMemo } from "react";
 import { areaColor } from "./color";
 import { canCopy, useCopy } from "./copy";
-import { label, type Plan, plural, pointsAnywhere, type Table } from "./data";
+import { label, type Plan, pointsAnywhere, type Table } from "./data";
 import { Name } from "./name";
-import { optional, type Path, pairings, type Step, toSql } from "./path";
+import { crosses, lengthOf, optional, type Path, pairings, type Step, toSql } from "./path";
 import { pathHref, tableHref } from "./route";
 import { linkName, pointsAt } from "./spot";
 
@@ -43,6 +43,7 @@ export function PathPanel({
   const [copied, copy] = useCopy();
   if (!path) return null;
   const pairs = pairings(path.steps);
+  const crossesInto = (s: Step) => crosses(s, plan.table);
   const name = (id: string) => plan.table.get(id)?.name ?? id;
   // A row that names its own target may join the two directly, and no list of keys can tell.
   const anywhere = [from, to].flatMap((t) => pointsAnywhere(t).map((c) => `${label(t)}.${c.id}`));
@@ -71,7 +72,7 @@ export function PathPanel({
             {paths.map((p, i) => (
               <a key={through(p, plan)} href={pathHref(from.id, to.id, i)} aria-current={i === chosen ? "page" : undefined}>
                 <strong>{through(p, plan)}</strong>
-                <small>{plural(p.steps.length, "join")}</small>
+                <small>{lengthOf(p.steps, plan.table)}</small>
               </a>
             ))}
           </nav>
@@ -83,6 +84,9 @@ export function PathPanel({
         ))}
         {anywhere.length > 0 && !paths.some((p) => p.steps.length === 1) && (
           <p className="caution">{anywhere.join(" and ")} can point to different tables, so there may be a more direct link that no key shows.</p>
+        )}
+        {path.steps.some(crossesInto) && (
+          <p className="caution">This path goes from one database to another. Postgres cannot join across them, so it takes one query in each.</p>
         )}
         <div className="sql">
           {canCopy && (
@@ -102,6 +106,7 @@ export function PathPanel({
               <p>
                 <a className={`chip ${areaColor(plan, plan.table.get(s.to)?.area)}`} href={tableHref(s.to)}>
                   <Name>{name(s.to)}</Name>
+                  {crossesInto(s) && <small className="outside-of">{plan.table.get(s.to)?.database}</small>}
                 </a>{" "}
                 <span>
                   through {name(s.relation.from)}.{s.relation.fromColumns.join(" + ")}

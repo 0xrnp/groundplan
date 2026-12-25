@@ -35,9 +35,15 @@ what last week's migrations did.
 another one covers, the largest tables first. It stays quiet when it cannot tell, and some of what it lists
 may be on purpose.
 
+**Several databases together.** When each service has a database of its own on one server, see them on one
+map: what is in each, and which columns point to rows in another. Postgres cannot declare or check those.
+
+![Three databases, support, billing and shop, with dashed lines that say which column of one points to which table of another](docs/databases.webp)
+
 Press `?` anywhere for an explanation of what is under the mouse, and `/` to search.
 
-The pictures show the open source schema of [Lago](https://github.com/getlago/lago).
+The pictures show the open source schema of [Lago](https://github.com/getlago/lago), except the last, which
+is made up.
 
 ## Install
 
@@ -62,6 +68,14 @@ groundplan open postgres://user:password@localhost:5432/shop
 It opens a page that only your computer can reach. Set `DATABASE_URL` instead of passing the connection
 string to keep the password out of your shell history. Any user that can connect will do: it needs no
 rights on the tables.
+
+For several databases of the same server, name them. The rest of the connection string is used for each:
+
+```sh
+groundplan open --databases shop,billing,support postgres://user:password@localhost:5432/
+```
+
+`build` takes `--databases` too.
 
 ## Share it with a team
 
@@ -148,6 +162,9 @@ A dashed amber line is a link groundplan worked out, and the table's page says w
 - the column's name and type match another table's key, and whether it is indexed
 - a view joins on it
 - with `--query-history`, queries recorded by `pg_stat_statements` join on it
+
+Between databases, names and types are all there is to go by. A column that fits a table in its own database
+is never linked to another one, and one that fits tables in two other databases is left alone.
 
 To see how far to trust them, a test hides every foreign key of a real database and counts how many come
 back. "Right" compares with the real key, where the column has one:

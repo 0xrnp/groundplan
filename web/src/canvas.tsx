@@ -20,12 +20,25 @@ export interface CanvasHandle {
 }
 
 const furthest = 0.2;
-const inset = { top: 96, side: 28, bottom: 80 }; // Room for the title above and the toolbar below.
+const inset = { side: 28, bottom: 80 }; // Room for the toolbar below.
+/** Room for the title above, which takes more lines when a lot is linked. */
+const topOf = (el: Element) => Math.max(96, (el.parentElement?.querySelector<HTMLElement>(":scope > .title")?.offsetHeight ?? 0) - 6);
 const farBelow = 0.62; // Under this zoom, small text gives way to large names.
 const pushNeeded = 0.5; // How much further than the limit a reader has to zoom to change level.
 
 /** Where the reader left each drawing, so Back returns to it. */
 const left = new Map<string, Camera>();
+
+/** The pinch under way and the drawing it began on. It changes level once, however long it goes on. */
+const pinch: { on?: Element; last: number; inward: boolean } = { last: 0, inward: false };
+
+function beganOn(el: Element, by: number): boolean {
+  const now = performance.now();
+  if (now - pinch.last > 450 || pinch.inward !== by > 1) pinch.on = el; // Turning back is a new one.
+  pinch.last = now;
+  pinch.inward = by > 1;
+  return pinch.on === el;
+}
 
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -82,7 +95,7 @@ export function Canvas({
   const fitting = useCallback(() => {
     const el = box.current;
     if (!el) return 1;
-    return Math.min((el.clientWidth - inset.side * 2) / size.w, Math.max(120, el.clientHeight - inset.top - inset.bottom) / size.h);
+    return Math.min((el.clientWidth - inset.side * 2) / size.w, Math.max(120, el.clientHeight - topOf(el) - inset.bottom) / size.h);
   }, [size.w, size.h]);
 
   const place = useCallback(
@@ -130,10 +143,10 @@ export function Canvas({
       const el = box.current;
       if (!el) return cam.current;
       const w = el.clientWidth - inset.side * 2;
-      const h = Math.max(120, el.clientHeight - inset.top - inset.bottom);
+      const h = Math.max(120, el.clientHeight - topOf(el) - inset.bottom);
       const fit = Math.min(largest, fitting());
       const k = whole ? fit : Math.max(fit, readable);
-      const mid = { x: inset.side + w / 2, y: inset.top + h / 2 };
+      const mid = { x: inset.side + w / 2, y: topOf(el) + h / 2 };
       const centre =
         fit >= k || !home
           ? { x: size.w / 2, y: size.h / 2 }
@@ -143,7 +156,7 @@ export function Canvas({
         length <= room ? before + (room - length) / 2 : clamp(at, before + room - length, before);
       return {
         x: settle(mid.x - centre.x * k, w, inset.side, size.w * k),
-        y: settle(mid.y - centre.y * k, h, inset.top, size.h * k),
+        y: settle(mid.y - centre.y * k, h, topOf(el), size.h * k),
         k,
       };
     },
@@ -216,7 +229,7 @@ export function Canvas({
     const c = cam.current;
     const k = Math.max(c.k, 0.8); // Close enough to read it and its neighbours.
     const spot = { l: c.x + tx * c.k, r: c.x + (tx + tw) * c.k, t: c.y + ty * c.k, b: c.y + (ty + th) * c.k };
-    const inside = spot.l > 40 && spot.r < el.clientWidth - 40 && spot.t > inset.top && spot.b < el.clientHeight - inset.bottom;
+    const inside = spot.l > 40 && spot.r < el.clientWidth - 40 && spot.t > topOf(el) && spot.b < el.clientHeight - inset.bottom;
     touched.current = true;
     if (inside && k === c.k) return;
     glide({ x: el.clientWidth / 2 - (tx + tw / 2) * k, y: el.clientHeight / 2 - (ty + Math.min(th, 300) / 2) * k, k });
@@ -243,6 +256,7 @@ export function Canvas({
     let rest = 0;
     let gone = false;
     const pushOn = (by: number, under: Element) => {
+      if (!beganOn(el, by)) return;
       const lowest = Math.max(furthest, start(true).k * 0.7);
       const beyond = by > 1 ? cam.current.k >= closest - 0.001 : cam.current.k <= lowest;
       clearTimeout(rest);
@@ -260,7 +274,10 @@ export function Canvas({
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      if (flownFrom.current) return; // On its way into a part; the rest of the gesture must not stop it.
+      if (flownFrom.current) {
+        if (e.ctrlKey || e.metaKey) beganOn(el, e.deltaY < 0 ? 2 : 0.5);
+        return; // On its way into a part; the rest of the gesture must not stop it.
+      }
       touched.current = true;
       cancelAnimationFrame(moving.current);
       calls.current.onPan?.();
@@ -332,7 +349,7 @@ export function Canvas({
       if (flownFrom.current || !layer.current?.contains(t) || !t.matches(":focus-visible")) return;
       const r = t.getBoundingClientRect();
       const b = el.getBoundingClientRect();
-      if (r.left < b.left || r.right > b.right || r.top < b.top + inset.top || r.bottom > b.bottom - inset.bottom) {
+      if (r.left < b.left || r.right > b.right || r.top < b.top + topOf(el) || r.bottom > b.bottom - inset.bottom) {
         const c = cam.current;
         touched.current = true;
         glide({ ...c, x: c.x + (b.left + b.right - r.left - r.right) / 2, y: c.y + (b.top + b.bottom - r.top - r.bottom) / 2 });

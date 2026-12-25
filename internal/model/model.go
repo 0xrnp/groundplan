@@ -9,6 +9,7 @@ const Version = 1
 type Schema struct {
 	Version   int        `json:"version"`
 	Database  string     `json:"database"`
+	Databases []string   `json:"databases,omitempty"` // When the map covers several.
 	Areas     []Area     `json:"areas"`
 	StartHere []Start    `json:"startHere"`
 	Tables    []Table    `json:"tables"`
@@ -19,9 +20,10 @@ type Schema struct {
 
 // Area is a group of tables that belong together.
 type Area struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"name"`
-	Tables []string `json:"tables"` // Most connected first.
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Tables   []string `json:"tables"`             // Most connected first.
+	Database string   `json:"database,omitempty"` // On a map of several.
 }
 
 // Start is one step of the suggested reading order.
@@ -46,6 +48,7 @@ type Table struct {
 	Kind        TableKind `json:"kind"`
 	Comment     string    `json:"comment,omitempty"`
 	Area        string    `json:"area"`
+	Database    string    `json:"database,omitempty"` // On a map of several.
 	Partitioned bool      `json:"partitioned,omitempty"`
 	RowSecurity bool      `json:"rowSecurity,omitempty"`
 	Definition  string    `json:"definition,omitempty"` // Views only.

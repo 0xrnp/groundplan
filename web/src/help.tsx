@@ -2,7 +2,7 @@ import { KeyRound, Link2, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { areaColor } from "./color";
-import { counted, isView, label, type Plan, plural, rowCount, type Table } from "./data";
+import { counted, isView, label, outsideOf, type Plan, plural, rowCount, type Table } from "./data";
 import type { Route } from "./route";
 
 const list = (names: string[]) =>
@@ -13,12 +13,14 @@ interface Subject {
   table?: string;
   area?: string;
   page?: "look" | "changes";
+  database?: string;
 }
 
 function subjectOf(route: Route): Subject {
-  const under = [...document.querySelectorAll<HTMLElement>("[data-table]:hover, [data-area]:hover")].at(-1)?.dataset;
+  const under = [...document.querySelectorAll<HTMLElement>("[data-table]:hover, [data-area]:hover, [data-database]:hover")].at(-1)?.dataset;
   if (under?.table) return { table: under.table };
-  if (under?.area) return { area: under.area };
+  if (under?.area) return { area: under.area, database: document.querySelector<HTMLElement>("[data-database]:hover")?.dataset.database };
+  if (under?.database) return { database: under.database };
   if (route.at === "table" || route.at === "path") return { table: route.id };
   if (route.at === "area") return { area: route.id, table: route.table };
   if (route.at === "look" || route.at === "changes") return { page: route.at };
@@ -44,7 +46,7 @@ function AboutTable({ table, plan }: { table: Table; plan: Plan }) {
       <h2 tabIndex={-1}>{label(table)}</h2>
       {table.comment && <p>{table.comment}</p>}
       <p>
-        {isView(table) ? "A view: a saved query that looks like a table" : "A table"} in {plan.area.get(table.area)?.name}, with{" "}
+        {isView(table) ? "A view: a saved query that looks like a table" : "A table"} in {outsideOf(table, plan) ?? plan.area.get(table.area)?.name}, with{" "}
         {plural(table.columns.length, "column")}
         {!isView(table) && rows ? ` and ${rows}` : ""}.
       </p>
@@ -108,7 +110,35 @@ function AboutChanges() {
   );
 }
 
+/** One database of several, and who relies on whom. */
+function AboutDatabase({ name, plan }: { name: string; plan: Plan }) {
+  const to = plan.bridges.filter((b) => b.from === name).map((b) => b.to);
+  const from = plan.bridges.filter((b) => b.to === name).map((b) => b.from);
+  return (
+    <>
+      <h2 tabIndex={-1}>{name}</h2>
+      <p>A database on this server, with {counted(plan, [...plan.table.values()].filter((t) => t.database === name).map((t) => t.id))}.</p>
+      {to.length > 0 && <p>Its rows point to rows in {list(to)}.</p>}
+      {from.length > 0 && <p>Rows in {list(from)} point to its rows, so deleting one here can leave them pointing at nothing.</p>}
+    </>
+  );
+}
+
+function AboutDatabases({ plan }: { plan: Plan }) {
+  return (
+    <>
+      <h2 tabIndex={-1}>{plural(plan.areas.length, "database")} on one server</h2>
+      <p>Each box is a database, with the groups of tables in it. Click its name to go in, or a group to go straight there.</p>
+      <p>
+        A dashed line says that one relies on another, and through which columns. Postgres cannot declare such links, so groundplan goes by names and types. Click
+        a line's label to see every table involved, and why.
+      </p>
+    </>
+  );
+}
+
 function AboutMap({ plan }: { plan: Plan }) {
+  if (plan.unit === "database") return <AboutDatabases plan={plan} />;
   const start = plan.startHere.slice(0, 3).map((s) => s.table);
   return (
     <>
@@ -183,6 +213,8 @@ export function Help({ plan, route }: { plan: Plan; route: Route }) {
     return () => removeEventListener("keydown", press);
   });
   const table = subject.table ? plan.table.get(subject.table) : undefined;
+  // On the map of all databases, a group in a box or a row of the sidebar is about its database.
+  const database = subject.database ?? (plan.unit === "database" && subject.area ? plan.area.get(subject.area)?.name : undefined);
   return (
     <>
       <button type="button" className="ask" onClick={() => show(subjectOf(route))}>
@@ -196,7 +228,7 @@ export function Help({ plan, route }: { plan: Plan; route: Route }) {
             <X />
           </button>
           <section className={`about ${areaColor(plan, table?.area ?? subject.area)}`}>
-            {table ? <AboutTable table={table} plan={plan} /> : subject.area ? <AboutArea id={subject.area} plan={plan} /> : subject.page === "look" ? <AboutFindings /> : subject.page === "changes" ? <AboutChanges /> : <AboutMap plan={plan} />}
+            {database !== undefined ? <AboutDatabase name={database} plan={plan} /> : table ? <AboutTable table={table} plan={plan} /> : subject.area ? <AboutArea id={subject.area} plan={plan} /> : subject.page === "look" ? <AboutFindings /> : subject.page === "changes" ? <AboutChanges /> : <AboutMap plan={plan} />}
           </section>
           <section>
             <h3>What the marks mean</h3>

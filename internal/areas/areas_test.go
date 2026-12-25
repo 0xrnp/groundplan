@@ -168,3 +168,25 @@ func TestViewsFollowTheTablesTheyRead(t *testing.T) {
 		}
 	}
 }
+
+func TestTheOnlyAreaIsNotCalledOther(t *testing.T) {
+	s := &model.Schema{Tables: []model.Table{{ID: "public.a", Schema: "public", Name: "a"}, {ID: "public.b", Schema: "public", Name: "b"}}}
+	Assign(s, nil)
+	if len(s.Areas) != 1 || s.Areas[0].Name != onlyName {
+		t.Fatalf("got %+v, want one area called %q", s.Areas, onlyName)
+	}
+	// Once there are more, it is the rest again.
+	more := shop()
+	more.Tables = append(more.Tables, s.Tables...)
+	Assign(more, s.Areas)
+	for _, a := range more.Areas {
+		if a.Name == onlyName {
+			t.Errorf("one of %d areas is still called %q", len(more.Areas), onlyName)
+		}
+	}
+	s.Areas[0].Name = "Mine"
+	Assign(s, s.Areas)
+	if s.Areas[0].Name != "Mine" {
+		t.Errorf("the name someone chose became %q", s.Areas[0].Name)
+	}
+}

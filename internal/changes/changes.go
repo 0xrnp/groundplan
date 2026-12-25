@@ -125,12 +125,16 @@ func describe(s *model.Schema) map[key]string {
 			out[key{t.ID, "query", ""}] = fmt.Sprintf("%x", sha256.Sum256([]byte(t.Definition)))[:12]
 		}
 	}
+	database := map[string]string{}
+	for i := range s.Tables {
+		database[s.Tables[i].ID] = s.Tables[i].Database
+	}
 	for _, r := range s.Relations {
 		if r.Certainty != model.Declared {
 			continue
 		}
 		k := key{r.From, "foreign key", strings.Join(r.FromColumns, " + ")}
-		text := "points to " + r.To + " (" + strings.Join(r.ToColumns, ", ") + ")"
+		text := "points to " + strings.TrimPrefix(r.To, database[r.From]+"/") + " (" + strings.Join(r.ToColumns, ", ") + ")"
 		if r.OnDelete != "" && r.OnDelete != "is blocked" {
 			text += ", and deleting that row " + r.OnDelete
 		}

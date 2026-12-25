@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test as base } from "@playwright/test";
 import type { Change } from "../src/data";
-import { awkward, empty, history, large, schemas, shop, untidy } from "./databases";
+import { awkward, empty, fleet, history, large, schemas, server, shop, untidy } from "./databases";
 
 /** Opens a page of a database once its first drawing has settled. */
 type Open = (db: { database: string; rows?: Record<string, number> }, hash?: string, changes?: Change[]) => Promise<void>;
@@ -16,7 +16,7 @@ const test = base.extend<{ open: Open; expectErrors: boolean }>({
       await page.route("**/data/stats.json", (r) => r.fulfill({ json: { serverVersion: "18", tables } }));
       await page.route("**/data/changes.json", (r) => r.fulfill({ json: changes }));
       await page.goto(`/${hash}`);
-      await page.locator(".tile, .card, .area-list li, .look, .message:not(.late)").first().waitFor(); // "Reading the map" is .late.
+      await page.locator(".tile, .database, .card, .area-list li, .look, .message:not(.late)").first().waitFor(); // "Reading the map" is .late.
       await settled(page);
     });
     if (!expectErrors) expect(errors, "errors on the page").toEqual([]);
@@ -609,6 +609,166 @@ test.describe("grouping by schema", () => {
   });
 });
 
+test.describe("several databases", () => {
+  const database = (page: Page, name: string) => page.locator(`.database[data-database="${name}"]`);
+
+  test("start as one map, with what each relies on the others for", async ({ page, open }) => {
+    await open(server);
+    await expect(page).toHaveTitle("shop, billing, support");
+    await expect(page.locator(".title")).toContainText("3 databases27 tables and 2 views, and 4 links between databases that no foreign key can declare");
+    await expect(database(page, "shop").locator("li")).toHaveCount(5);
+    await expect(page.locator(".carries")).toHaveCount(3);
+    // What others rely on is below them.
+    const [shopBox, billingBox, supportBox] = [await box(database(page, "shop")), await box(database(page, "billing")), await box(database(page, "support"))];
+    expect(supportBox.y).toBeLessThan(billingBox.y);
+    expect(billingBox.y).toBeLessThan(shopBox.y);
+    await database(page, "support").locator("h2").hover();
+    await expect(page.locator(".carries.lit")).toHaveCount(2);
+    await page.getByRole("link", { name: "billing relies on shop: order_id to orders customer_id to customers" }).click();
+    await expect(page).toHaveTitle("billing relies on shop, shop, billing, support");
+    const panel = page.locator(".drawer");
+    await expect(panel.locator("h1")).toHaveText("billing relies on shop");
+    await expect(panel).toContainText("a foreign key never reaches into another database");
+    await expect(panel.locator(".target h2")).toHaveText(["orders used by 1 table", "customers used by 1 table"]);
+    await expect(panel.locator(".why").first()).toHaveText("Likely: order_id is named after orders; both are uuid.");
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+  });
+
+  test("go down to a database, an area and a table, and back up with Escape", async ({ page, open }) => {
+    await open(server);
+    await database(page, "billing").getByRole("link", { name: "billing", exact: true }).click();
+    await expect(page.locator(".trail")).toHaveText("All databasesbilling");
+    await expect(page.locator(".tile")).toHaveCount(2);
+    await expect(page.locator(".title .chips")).toContainText(/Relies on\s*shop\s*Used by\s*support/);
+    await expect(page.locator(".sidebar [data-area]")).toHaveCount(2);
+    await tile(page, "billing/invoices").getByRole("link", { name: "Invoices", exact: true }).click();
+    await card(page, "billing/public.invoices").click();
+    await expect(page.locator(".drawer h1")).toHaveText("invoices");
+    await page.getByRole("link", { name: "Show only what it links to" }).click();
+    await expect.poll(() => hash(page)).toBe("#/table/billing/public.invoices");
+    await expect(card(page, "shop/public.orders").locator(".outside-of")).toHaveText("shop");
+    await expect(card(page, "billing/public.payments").locator(".outside-of")).toHaveCount(0);
+    await expect(page.locator(".drawer")).toContainText("In another database, where Postgres cannot check it");
+    await expect(page.locator(".drawer")).toContainText("From other databases, where Postgres cannot check it");
+    for (const at of ["#/area/billing/invoices/billing/public.invoices", "#/area/billing/invoices", "#/database/billing", ""]) {
+      await page.keyboard.press("Escape");
+      await expect.poll(() => hash(page).replace(/^#\/$/, "")).toBe(at);
+    }
+    await expect(page.locator(".database")).toHaveCount(3);
+  });
+
+  test("one pinch goes into a database and no further, and out of it", async ({ page, open }) => {
+    await open(server);
+    await zoom(page, database(page, "shop"), -60, 30);
+    await expect.poll(() => hash(page)).toBe("#/database/shop");
+    await tile(page, "shop/orders").waitFor();
+    await settled(page);
+    await zoom(page, page.locator(".canvas"), 60, 24);
+    await expect(page.locator(".database")).toHaveCount(3);
+  });
+
+  test("search covers all of them and says where each table is", async ({ page, open }) => {
+    await open(server);
+    await page.keyboard.press("/");
+    await page.getByRole("combobox").or(page.locator("dialog input")).first().fill("settings");
+    const found = page.locator(".search li").filter({ hasText: "settings" });
+    await expect(found).toHaveCount(2);
+    await expect(found.filter({ hasText: "billing" })).toHaveCount(1);
+    await found.filter({ hasText: "billing" }).click();
+    await expect.poll(() => hash(page)).toBe("#/table/billing/public.settings");
+  });
+
+  test("a path between two of them is one query in each", async ({ page, open }) => {
+    await open(server, `#/path/${encodeURIComponent("billing/public.invoice_lines")}/${encodeURIComponent("shop/public.customers")}`);
+    await expect(page.locator(".drawer .caution").first()).toContainText("Postgres cannot join across them");
+    await expect(page.getByRole("region", { name: "SQL" })).toContainText("-- 2. In shop, with the values from 1");
+    await expect(page.locator(".title p")).toContainText("3 steps");
+    await expect(page.locator(".steps .outside-of")).toHaveText(["shop"]);
+  });
+
+  test("what stands out and what changed cover all, or the one that is open", async ({ page, open }) => {
+    const days: Change[] = [{ date: "2026-12-24", edits: [{ of: "billing/public.refunds", was: "table" }, { of: "shop/public.orders", part: "column", name: "fax", was: "text" }] }];
+    await open(server, "", days);
+    await page.getByRole("link", { name: "Worth a look 18" }).click();
+    const first = page.locator(".look li").first();
+    await expect(first.locator(".outside-of")).toHaveText(["shop"]); // Once a row is enough.
+    await page.getByRole("link", { name: "What changed 24 Dec" }).click();
+    await expect(page.locator(".look li .thing, .look section > ul > li > .chip")).toHaveText([/^refunds\s*billing$/, /^orders\s*shop$/]);
+    await page.goto("/#/database/billing");
+    await expect(page.getByRole("link", { name: "Worth a look" })).toHaveCount(0);
+    await page.getByRole("link", { name: "What changed 24 Dec" }).click();
+    await expect(page.locator(".look")).toContainText("refunds");
+    await expect(page.locator(".look")).not.toContainText("fax");
+    await expect(page.locator(".look .outside-of")).toHaveCount(0);
+  });
+
+  test("the sidebar goes to a database, and straight to a table in it", async ({ page, open }) => {
+    await open(server);
+    await page.locator(".sidebar").getByRole("button", { name: "Tables in billing" }).click();
+    await page.locator('.sidebar .tree a[data-area="database:billing"]').click();
+    await expect.poll(() => hash(page)).toBe("#/database/billing");
+    await expect(page.locator(".tile")).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    await page.locator(".sidebar").getByRole("button", { name: "Tables in billing" }).click();
+    await page.locator('.sidebar .tree ul ul a[data-table="billing/public.payments"]').click();
+    await expect(page.locator(".trail")).toHaveText("All databasesbillingInvoicespayments");
+  });
+
+  test("the map stays as it is while the links of a line are read", async ({ page, open }) => {
+    await open(server);
+    await page.locator(".layer").evaluate((e) => { e.dataset.same = "yes"; });
+    await page.locator(".carries").first().click();
+    await expect(page.locator(".drawer h1")).toContainText("relies on");
+    await expect(page.locator(".layer")).toHaveAttribute("data-same", "yes");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".drawer")).toHaveCount(0);
+    await expect(page.locator(".layer")).toHaveAttribute("data-same", "yes");
+  });
+
+  test("? says who relies on the one under the mouse", async ({ page, open }) => {
+    await open(server);
+    await database(page, "shop").locator("h2 small").hover();
+    await page.keyboard.press("?");
+    await expect(page.locator(".help")).toContainText("Rows in billing and support point to its rows");
+    for (const inside of [database(page, "billing").locator("li").first(), page.locator('.sidebar .tree a[data-area="database:billing"]')]) {
+      await page.keyboard.press("Escape");
+      await inside.hover();
+      await page.keyboard.press("?");
+      await expect(page.locator(".help .about h2")).toHaveText("billing");
+    }
+  });
+
+  test("a dozen fit, and a long list in the title moves the map down", async ({ page, open }) => {
+    await open(fleet);
+    await expect(page.locator(".database")).toHaveCount(12);
+    const canvas = await box(page.locator(".canvas"));
+    for (const b of await page.locator(".database").all()) {
+      const at = await box(b);
+      expect(at.x).toBeGreaterThanOrEqual(canvas.x);
+      expect(at.x + at.width).toBeLessThanOrEqual(canvas.x + canvas.width);
+    }
+    await page.goto("/#/database/orders");
+    await expect(page.locator(".title .chips")).toContainText("1 more");
+    await page.locator(".tile").first().waitFor();
+    await settled(page);
+    const chips = await box(page.locator(".title .chips"));
+    for (const t of await page.locator(".tile").all()) expect((await box(t)).y).toBeGreaterThan(chips.y + chips.height);
+  });
+
+  test("a link between two that no longer exists says so", async ({ page, open }) => {
+    await open(server, "#/between/shop/support");
+    await expect(page.getByRole("heading", { name: "Nothing links shop to support" })).toBeVisible();
+    for (const at of ["#/database/nope", "#/look/nope", "#/changes/nope"]) {
+      await page.goto(`/${at}`);
+      await expect(page.getByRole("heading", { name: "Nothing here is called nope" })).toBeVisible();
+    }
+    await open(shop, "#/database/nope");
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Nothing here is called nope" })).toBeVisible();
+  });
+});
+
 test.describe("awkward databases", () => {
   for (const [id, lines] of [
     ["public.hub", 13],
@@ -639,6 +799,29 @@ test.describe("awkward databases", () => {
 
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  /** Everything in a list item is inside it, however long the list is. */
+  const whole = (page: Page) => page.locator(".area-list li").evaluateAll((all) => all.every((e) => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1));
+
+  test("a long list is not squeezed", async ({ page, open }) => {
+    await open(large);
+    await expect(page.locator(".area-list li")).toHaveCount(42);
+    expect(await whole(page)).toBe(true);
+  });
+
+  test("databases are a list, with what each relies on", async ({ page, open }) => {
+    await open(fleet);
+    await expect(page.locator(".area-list li")).toHaveCount(12);
+    expect(await whole(page)).toBe(true);
+    await page.getByRole("link", { name: "Relies on orders through order_id" }).first().click();
+    await expect(page.locator(".drawer h1")).toHaveText("billing relies on orders");
+  });
+
+  test("a database's areas are only linked to its own", async ({ page, open }) => {
+    await open(server, "#/database/shop");
+    await expect(page.locator(".area-list li").first()).toContainText("Linked to Orders");
+    await expect(page.locator(".area-list")).not.toContainText("Invoices");
+  });
 
   test("areas are a list, the panel folds, and help opens over the page", async ({ page, open }) => {
     await open(shop);

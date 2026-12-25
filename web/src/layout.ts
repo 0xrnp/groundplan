@@ -1,6 +1,7 @@
 import type { ELK as Elk, ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import workerFile from "elkjs/lib/elk-worker.min.js?url";
-import { type Area, innerLabel, label, type Plan, type Relation, shortType, type Table } from "./data";
+import { isLeftover } from "./color";
+import { type Area, innerLabel, label, outsideOf, type Plan, type Relation, shortType, type Table } from "./data";
 import { textWidth } from "./measure";
 
 export const head = 40;
@@ -8,6 +9,16 @@ export const line = 27;
 const margin = 24;
 const mostRows = 9;
 const briefFrom = 45; // Past this many tables, a card only lists the columns that draw a line.
+
+/**
+ * The column of a key that says what it is about. In project_id > project_id, location_id > id the first
+ * only repeats which project, as every key there does. Failing that, one that other keys do not share.
+ */
+export function telling(r: Relation, plan: Plan): string {
+  const others = (plan.out.get(r.from) ?? []).filter((o) => o !== r);
+  const weight = (c: string, i: number) => (r.toColumns[i] === c ? 0 : 2) + (others.some((o) => o.fromColumns.includes(c)) ? 0 : 1);
+  return r.fromColumns.map((column, i) => ({ column, weight: weight(column, i) })).sort((a, b) => b.weight - a.weight)[0]?.column ?? "";
+}
 
 /** How much of each table a diagram shows. */
 export type Detail = "names" | "keys" | "all";
@@ -32,6 +43,7 @@ export interface Row {
 export interface Card {
   table: Table;
   name: string;
+  outside?: string; // The database it is in, when that is another one.
   rows: Row[];
   hidden: number;
   x: number;
@@ -62,7 +74,7 @@ export interface Drawing {
 let engine: { elk: Promise<Elk>; broken: Promise<never> } | undefined;
 
 /** The layout engine is large and slow, so it loads on first use and runs in a worker. */
-async function layOut(graph: ElkNode): Promise<ElkNode> {
+export async function layOut(graph: ElkNode): Promise<ElkNode> {
   if (!engine) {
     let fail: (why: Error) => void = () => {};
     // The engine never answers when its worker breaks, so that has to end the wait.
@@ -97,7 +109,7 @@ function makeCard(table: Table, name: string, plan: Plan, drawn: Link[], detail:
   const starts = new Set<string>();
   for (const r of plan.out.get(table.id) ?? []) {
     for (const c of r.fromColumns) if (!points.has(c) || here.has(r)) points.set(c, r);
-    if (here.has(r)) starts.add(r.fromColumns[0] ?? "");
+    if (here.has(r)) starts.add(telling(r, plan));
   }
   const all = table.columns.flatMap<Row>((c) => {
     const r = points.get(c.name);
@@ -129,12 +141,14 @@ function makeCard(table: Table, name: string, plan: Plan, drawn: Link[], detail:
   const hidden = detail === "names" || quiet ? 0 : table.columns.length - rows.length;
   if (detail !== "names") rows = [...rows, ...reads];
   const right = (r: Row) => (r.away ? textWidth(label(r.away), 13, 500) + 26 : textWidth(r.type, 12, 400, "mono"));
-  const w = Math.max(detail === "names" ? 96 : 170, textWidth(name, 15, 600) + 58, ...rows.map((r) => textWidth(r.column, 14, 500) + right(r) + 62));
+  const outside = outsideOf(table, plan);
+  const heading = textWidth(name, 15, 600) + 58 + (outside ? textWidth(outside, 12, 500) + 26 : 0);
+  const w = Math.max(detail === "names" ? 96 : 170, heading, ...rows.map((r) => textWidth(r.column, 14, 500) + right(r) + 62));
   const lines = rows.length + (hidden > 0 ? 1 : 0);
   const width = Math.ceil(Math.min(w, 420));
   const h = head + (lines > 0 ? lines * line + 8 : 0);
   const far = Math.floor(Math.min(h * 0.6, 32, (14 * (width - 26)) / textWidth(name, 14, 600)));
-  return { table, name, rows, hidden, x: 0, y: 0, w: width, h, far };
+  return { table, name, outside, rows, hidden, x: 0, y: 0, w: width, h, far };
 }
 
 /**
@@ -163,7 +177,7 @@ export interface Point {
 }
 
 /** A line with straight runs and soft corners. */
-function softPath(points: Point[]): string {
+export function softPath(points: Point[]): string {
   const [first, ...rest] = points;
   if (!first) return "";
   let d = `M${first.x} ${first.y}`;
@@ -187,7 +201,7 @@ function softPath(points: Point[]): string {
 }
 
 /** Which way a line runs between two of its points: along one axis. */
-function way(from: Point, to: Point): Point {
+export function way(from: Point, to: Point): Point {
   const [dx, dy] = [to.x - from.x, to.y - from.y];
   return Math.abs(dx) >= Math.abs(dy) ? { x: Math.sign(dx) || 1, y: 0 } : { x: 0, y: Math.sign(dy) };
 }
@@ -262,7 +276,7 @@ async function arrange(
   const order = new Map(ids.map((id, i) => [id, i]));
   // Whether a line is drawn from what it points to, back to the table that has the column.
   const flips = (l: Link) => (steps ? (order.get(l.from) ?? 0) > (order.get(l.to) ?? 0) : right.has(l.from));
-  const startOf = ({ from, relation }: Link) => (relation && detail !== "names" ? `${from}|${relation.fromColumns[0]}` : `${from}|head`);
+  const startOf = ({ from, relation }: Link) => (relation && detail !== "names" ? `${from}|${telling(relation, plan)}` : `${from}|head`);
   const edges = drawn.map<ElkExtendedEdge>((l, i) =>
     flips(l)
       ? { id: String(i), sources: [`${l.to}|in-right`], targets: [`${startOf(l)}|left`] }
@@ -390,8 +404,8 @@ export function placeAreas(plan: Plan, aspect: number): { placed: Placed[]; w: n
   const pull = (a: Area, b: string) => Math.sqrt(plan.areaLinks.get(a.id)?.get(b) ?? 0);
   const total = (a: Area) => [...(plan.areaLinks.get(a.id)?.values() ?? [])].reduce((s, v) => s + v, 0);
   // Leftovers belong together by accident, so they take whatever cell is left at the end.
-  const leftovers = plan.areas.filter((a) => a.id === "other-tables");
-  const waiting = plan.areas.filter((a) => a.id !== "other-tables").sort((a, b) => total(b) - total(a));
+  const leftovers = plan.areas.filter((a) => isLeftover(a.id));
+  const waiting = plan.areas.filter((a) => !isLeftover(a.id)).sort((a, b) => total(b) - total(a));
   while (waiting.length > 0) {
     let next = 0;
     let strongest = -1;

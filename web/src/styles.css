@@ -82,6 +82,8 @@ code { font: 12px/1.5 var(--mono); }
 .home { display: flex; align-items: center; gap: 10px; margin: 12px 10px 4px; padding: 7px 10px; border-radius: 8px; font-weight: 600; font-size: 15px; }
 .home svg { color: var(--accent); }
 .home span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home.inner { margin-top: -4px; padding-left: 20px; font-size: 14px; }
+.home.inner svg { color: var(--quiet); }
 .home:hover { background: var(--hover); }
 .find { display: flex; align-items: center; gap: 9px; margin: 4px 12px 8px; padding: 0 9px; height: 36px; border: 1px solid var(--edge); border-radius: 9px; background: var(--canvas); color: var(--quiet); text-align: left; }
 .find span { flex: 1; white-space: nowrap; }
@@ -326,6 +328,56 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
 .keys span { display: flex; flex-wrap: wrap; gap: 5px; }
 @media (max-width: 480px) { .help > div { padding: 20px 18px; } .keys li { grid-template-columns: 1fr; gap: 3px; } }
 
+/* Several databases */
+.database { position: absolute; display: flex; flex-direction: column; padding: 18px; border-radius: 18px; background: var(--raised); border: 1px solid var(--edge-strong); box-shadow: var(--lift); transition: opacity 0.15s, border-color 0.15s, box-shadow 0.15s; animation: enter 0.25s ease-out; }
+.database:hover, .database:has(h2 a:focus-visible) { border-color: var(--accent); box-shadow: var(--float); }
+.database.dim { opacity: 0.32; }
+.database h2 { position: relative; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 4px 10px; font-size: 21px; font-weight: 600; letter-spacing: -0.015em; }
+.database h2 svg { width: 19px; height: 19px; color: var(--quiet); }
+.database h2 a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.database h2 a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.database h2 small { font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--quiet); }
+.database ul { display: grid; gap: 6px; }
+.database li a { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 8px; font-size: 14px; font-weight: 500; background: color-mix(in oklab, var(--c) calc(var(--tint) * 1.9), var(--raised)); }
+.database li a:hover { background: color-mix(in oklab, var(--c) 34%, var(--raised)); }
+.database li a::before { content: ""; width: 9px; height: 9px; border-radius: 3px; background: var(--c); flex-shrink: 0; }
+.database li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.database li small { font-size: 12px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.database > p { padding: 4px 4px 0; font-size: 13px; color: var(--quiet); }
+.carries { position: absolute; display: flex; flex-direction: column; justify-content: center; padding: 6px 13px; border-radius: 11px; font-size: 14px; line-height: 23px; white-space: nowrap; color: var(--quiet); background: color-mix(in oklab, var(--guess) 9%, var(--canvas)); border: 1px solid color-mix(in oklab, var(--guess) 45%, var(--edge)); transition: opacity 0.15s, border-color 0.15s; animation: enter 0.25s 0.18s both; }
+.carries span { overflow: hidden; text-overflow: ellipsis; }
+.carries i { font-style: normal; }
+.carries strong { font-weight: 600; color: var(--ink); }
+.carries:hover, .carries.lit { border-color: var(--guess); background: color-mix(in oklab, var(--guess) 17%, var(--canvas)); }
+/* Not see-through, or the line behind it would run through the words. */
+.carries.dim, .carries.dim strong { color: color-mix(in oklab, var(--quiet) 45%, var(--canvas)); }
+.carries.dim { background: var(--canvas); border-color: var(--edge); }
+.link.bridge { stroke-width: 2; }
+.link.bridge .end { stroke-linejoin: round; stroke-linecap: round; }
+.target { padding: 10px 0 14px; border-bottom: 1px solid var(--edge); }
+.target:last-child { border-bottom: 0; }
+.target h2 { font-size: 15px; font-weight: 600; }
+.target h2 small { margin-left: 4px; font-size: 13px; font-weight: 400; color: var(--quiet); }
+.target li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.target li a { font-weight: 500; }
+.target li a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.target code { color: var(--quiet); }
+.target .why, .across .why { margin-top: 5px; font-size: 13px; line-height: 1.45; color: var(--guess); }
+.across { margin-top: 10px; }
+.across > div + div { margin-top: 12px; }
+/* A table of another database, seen from inside one. */
+.card.outside { border-style: dashed; border-color: color-mix(in oklab, var(--guess) 55%, var(--edge)); }
+.outside-of { flex-shrink: 0; padding: 0 7px; border-radius: 6px; font-size: 12px; line-height: 19px; font-weight: 500; white-space: nowrap; color: var(--guess); background: color-mix(in oklab, var(--guess) 10%, var(--raised)); }
+.card .outside-of { margin-left: auto; }
+.far .card .outside-of { display: none; }
+/* From far away, a box is its name; what is in it steps back. */
+.far .database h2 { font-size: 34px; }
+.far .database h2 small, .far .carries i { display: none; }
+.far .database li a { font-size: 19px; }
+.far .database li small { font-size: 16px; }
+.far .carries { font-size: 19px; }
+.area-list .relies { grid-column: 1 / -1; font-size: 13px; line-height: 24px; color: var(--guess); overflow-wrap: anywhere; }
+
 /* A path between two tables */
 .drawer .kind { font-size: 13px; line-height: 24px; color: var(--quiet); }
 .routes { display: grid; gap: 4px; margin-bottom: 16px; }
@@ -404,9 +456,9 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
 .search li[aria-selected="true"] a { background: var(--hover); }
 
 /* The overview on a phone */
-.area-list { position: absolute; inset: 0; overflow-y: auto; padding: 104px 14px 20px; display: grid; gap: 10px; align-content: start; }
+.area-list { position: absolute; inset: 0; overflow-y: auto; padding: 104px 14px 20px; display: grid; grid-auto-rows: max-content; gap: 10px; }
 .area-list .tile { position: static; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 13px 16px; }
-.area-list strong { font-size: 16px; font-weight: 600; }
+.area-list strong { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .area-list small { font-size: 13px; line-height: 24px; color: var(--quiet); }
 .area-list span { grid-column: 1 / -1; font-size: 13px; color: var(--quiet); overflow-wrap: anywhere; }
 

@@ -4,7 +4,8 @@ import type { Change, Column, Finding, Relation, Table } from "../src/data";
 interface Database {
   version: number;
   database: string;
-  areas: { id: string; name: string; tables: string[] }[];
+  databases?: string[];
+  areas: { id: string; name: string; tables: string[]; database?: string }[];
   startHere: { table: string; reason: string }[];
   tables: Table[];
   relations: Relation[];
@@ -189,3 +190,65 @@ export const awkward = ((): Database => {
 })();
 
 export const empty = database("empty", {});
+
+/** Puts databases on one map, as internal/several does. A link reads "billing/invoices.order_id~shop/orders". */
+function several(parts: Database[], links: string[]): Database {
+  const all: Database = { version: 1, database: parts.map((p) => p.database).join(", "), databases: parts.map((p) => p.database), areas: [], startHere: [], tables: [], relations: [], enums: [], findings: [] };
+  for (const p of parts) {
+    const at = (id: string) => `${p.database}/${id}`;
+    all.areas.push(...p.areas.map((a) => ({ ...a, id: at(a.id), database: p.database, tables: a.tables.map(at) })));
+    all.startHere.push(...p.startHere.map((s) => ({ ...s, table: at(s.table) })));
+    all.tables.push(...p.tables.map((t) => ({ ...t, id: at(t.id), area: at(t.area), database: p.database, ...(t.readsFrom ? { readsFrom: t.readsFrom.map(at) } : {}) })));
+    all.relations.push(...p.relations.map((r) => ({ ...r, from: at(r.from), to: at(r.to) })));
+    all.findings.push(...p.findings.map((f) => ({ ...f, table: at(f.table), ...(f.to ? { to: at(f.to) } : {}) })));
+  }
+  for (const link of links) {
+    const [, from = "", table = "", column = "", to = "", target = ""] = /^([^/]+)\/(\w+)\.(\w+)~([^/]+)\/(\w+)$/.exec(link) ?? [];
+    all.relations.push({
+      from: `${from}/public.${table}`,
+      fromColumns: [column],
+      to: `${to}/public.${target}`,
+      toColumns: ["id"],
+      certainty: "likely",
+      evidence: [`${column} is named after ${target}`, "both are uuid"],
+    });
+  }
+  return all;
+}
+
+const billing = database("billing", {
+  Invoices: ["invoices: order_id total", "invoice_lines: invoice_id>invoices amount", "payments: invoice_id>invoices customer_id", "orders: invoice_id>invoices"],
+  "Other tables": ["settings: value"],
+});
+const support = database("support", { "All tables": ["tickets: customer_id invoice_id subject", "replies: ticket_id>tickets body"] });
+
+/** Three services with a database each. Two have an orders table, and all but one a settings table. */
+export const server = {
+  ...several([untidy, billing, support], [
+    "billing/invoices.order_id~shop/orders",
+    "billing/payments.customer_id~shop/customers",
+    "support/tickets.customer_id~shop/customers",
+    "support/tickets.invoice_id~billing/invoices",
+  ]),
+  rows: { "shop/public.refunds": 2_400_000 },
+};
+
+/** A dozen databases: one with more areas than fit in its box, one that nothing links to, and long names. */
+export const fleet = ((): Database => {
+  const long = "warehouse_and_logistics_reporting_archive";
+  const names = ["identity", "orders", "billing", "catalogue", "search", "notifications", "payments", "shipping", "returns", "analytics", long, "alone"];
+  return several(
+    names.map((name) =>
+      database(name, {
+        [`${name} main things`]: ["things: name user_id order_id item_id", ...range(6, (i) => `thing_part_${i}: thing_id>things`)],
+        ...Object.fromEntries(range(name === "orders" ? 14 : name === "alone" ? 1 : 3, (i) => [`${name} group ${i}`, range(3, (j) => `g${i}_${j}: thing_id>things`)])),
+      }),
+    ),
+    [
+      ...names.slice(1, 10).map((n) => `${n}/things.user_id~identity/things`),
+      ...["billing", "shipping", "returns", "analytics", long].map((n) => `${n}/things.order_id~orders/things`),
+      ...["orders", "search", "shipping"].map((n) => `${n}/things.item_id~catalogue/things`),
+      ...range(6, (i) => `analytics/thing_part_${i}.thing_id~billing/thing_part_${i}`),
+    ],
+  );
+})();

@@ -2,7 +2,7 @@ import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
 import { Search as SearchIcon } from "lucide-react";
 import { askForTable, useAsk } from "./ask";
 import { areaColor } from "./color";
-import { label, type Plan, plural, type Table } from "./data";
+import { label, outsideOf, type Plan, plural, type Table } from "./data";
 import { tableHref } from "./route";
 
 interface Hit {
@@ -157,7 +157,7 @@ export function Search({ plan }: { plan: Plan }) {
               >
                 <strong>{label(table)}</strong>
                 {column && <span>{column}</span>}
-                <small>{plan.area.get(table.area)?.name}</small>
+                <small>{outsideOf(table, plan) ?? plan.area.get(table.area)?.name}</small>
               </a>
             </li>
           ))}

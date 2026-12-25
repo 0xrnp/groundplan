@@ -4,15 +4,15 @@ import { Canvas, type CanvasHandle } from "./canvas";
 import { areaColor } from "./color";
 import { type Area, counted, innerLabel, isView, label, type Plan, plural } from "./data";
 import { type Placed, placeAreas, tile } from "./layout";
-import { areaHref, tableHref } from "./route";
+import { areaHref, mapHref, tableHref } from "./route";
 import { type Over, Tip, useTip } from "./tip";
 
 
 const narrow = "(max-width: 700px)";
 const fewAreas = 12;
 
-export function Overview({ plan, cameFrom }: { plan: Plan; cameFrom?: string }) {
-  const small = useSyncExternalStore(
+export const useNarrow = () =>
+  useSyncExternalStore(
     (changed) => {
       const m = matchMedia(narrow);
       m.addEventListener("change", changed);
@@ -20,7 +20,9 @@ export function Overview({ plan, cameFrom }: { plan: Plan; cameFrom?: string }) 
     },
     () => matchMedia(narrow).matches,
   );
-  return small ? <AreaList plan={plan} /> : <AreaMap plan={plan} cameFrom={cameFrom} />;
+
+export function Overview({ plan, cameFrom }: { plan: Plan; cameFrom?: string }) {
+  return useNarrow() ? <AreaList plan={plan} /> : <AreaMap plan={plan} cameFrom={cameFrom} />;
 }
 
 const strongest = (plan: Plan, id: string, most: number) =>
@@ -78,7 +80,8 @@ function AreaMap({ plan, cameFrom }: { plan: Plan; cameFrom?: string }) {
   );
   return (
     <>
-    <Canvas size={size} readable={0.3} largest={1.2} closest={1.6} memory={`map ${plan.unit}`} ref={canvas} cameFrom={boxOf(cameFrom)}
+    <Canvas size={size} readable={0.3} largest={1.2} closest={1.6} memory={`map ${plan.unit} ${plan.within ?? ""}`} ref={canvas} cameFrom={boxOf(cameFrom)}
+      onZoomOut={plan.within === undefined ? undefined : () => (location.hash = mapHref())}
       onPan={() => {
         setHot(null);
         tip.hide();

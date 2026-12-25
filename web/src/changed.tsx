@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type Change, dayOf, type Edit, type Plan, plural } from "./data";
+import { type Change, databaseIn, dayOf, type Edit, type Plan, plural } from "./data";
 import { TableChip } from "./look";
 import { Name } from "./name";
 import { plainly, unschemed } from "./plainly";
@@ -91,10 +91,13 @@ function Day({ change, plan }: { change: Change; plan: Plan }) {
 function Thing({ id, plan, kind }: { id: string; plan: Plan; kind?: string }) {
   const table = plan.table.get(id);
   if (table) return <TableChip table={table} plan={plan} />;
+  // On a map of several databases, the ID starts with the database.
+  const database = databaseIn(id, plan.databases);
   return (
     <span className="thing">
       {kind && kind !== "table" && <small>{kind} </small>}
-      <Name>{unschemed(id)}</Name>
+      <Name>{unschemed(database === undefined ? id : id.slice(database.length + 1))}</Name>
+      {database !== undefined && plan.within === undefined && <small className="outside-of">{database}</small>}
     </span>
   );
 }

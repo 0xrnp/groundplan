@@ -1,4 +1,4 @@
-import type { Certainty, Plan, Relation, Table } from "./data";
+import { type Certainty, type Plan, plural, type Relation, type Table } from "./data";
 
 /** One join on the way from one table to the next. */
 export interface Step {
@@ -194,9 +194,9 @@ const reserved = new Set(
 
 const quote = (name: string) => (/^[a-z_][a-z0-9_]*$/.test(name) && !reserved.has(name) ? name : `"${name.replaceAll('"', '""')}"`);
 
-/** The join that follows a route. */
-export function toSql(steps: Step[], table: Map<string, Table>): string {
-  const ids = [steps[0]?.from ?? "", ...steps.map((s) => s.to)];
+/** The tables of one query: its from and joins, and the name each table goes by in it. */
+function joined(start: string, steps: Step[], table: Map<string, Table>): { ref: (id: string) => string; lines: string[] } {
+  const ids = [start, ...steps.map((s) => s.to)];
   const tables = ids.flatMap((id) => table.get(id) ?? []);
   const alone = (t: Table) => tables.filter((o) => o.name === t.name).length === 1;
   // Two schemas can both have an orders table, so those get their schema in an alias, which in turn
@@ -221,5 +221,40 @@ export function toSql(steps: Step[], table: Map<string, Table>): string {
     const on = r.fromColumns.map((c, i) => `${ref(r.to)}.${quote(r.toColumns[i] ?? "")} = ${ref(r.from)}.${quote(c)}`).join("\n  and ");
     return `join ${full(to)}\n  on ${on}${r.certainty === "declared" ? "" : " -- a guess: no foreign key says so"}`;
   });
-  return [`select *`, `from ${full(ids[0] ?? "")}`, ...joins].join("\n");
+  return { ref, lines: [`from ${full(start)}`, ...joins] };
+}
+
+/** Whether a step leads into another database, where Postgres cannot join. */
+export const crosses = (s: Step, table: Map<string, Table>) => table.get(s.from)?.database !== table.get(s.to)?.database;
+
+export const lengthOf = (steps: Step[], table: Map<string, Table>) => plural(steps.length, steps.some((s) => crosses(s, table)) ? "step" : "join");
+
+/** The join that follows a route. */
+export function toSql(steps: Step[], table: Map<string, Table>): string {
+  const database = (id: string) => table.get(id)?.database;
+  // Postgres cannot join across databases, so each gets a query of its own.
+  const parts: { start: string; steps: Step[]; came?: Step; leaves?: Step }[] = [];
+  let part: (typeof parts)[number] | undefined;
+  for (const s of steps) {
+    if (!part) parts.push((part = { start: s.from, steps: [] }));
+    if (!crosses(s, table)) {
+      part.steps.push(s);
+      continue;
+    }
+    part.leaves = s;
+    parts.push((part = { start: s.to, steps: [], came: s }));
+  }
+  const queries = parts.map(({ start, steps, came, leaves }) => {
+    const { ref, lines } = joined(start, steps, table);
+    const near = leaves && (leaves.up ? leaves.relation.fromColumns : leaves.relation.toColumns)[0];
+    const far = came && (came.up ? came.relation.toColumns : came.relation.fromColumns)[0];
+    return [
+      ...(came && came.relation.certainty !== "declared" ? ["-- a guess: no foreign key says that these values match"] : []),
+      leaves && near ? `select distinct ${ref(leaves.from)}.${quote(near)}` : "select *",
+      ...lines,
+      ...(far ? [`where ${ref(start)}.${quote(far)} in (...)`] : []),
+    ].join("\n");
+  });
+  if (queries.length < 2) return queries[0] ?? "";
+  return queries.map((sql, i) => `-- ${i + 1}. In ${database(parts[i]?.start ?? "")}${i > 0 ? `, with the values from ${i}` : ""}\n${sql};`).join("\n\n");
 }

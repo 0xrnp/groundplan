@@ -1,35 +1,45 @@
-import { ChevronRight, Flag, History, Map as MapIcon, Moon, Sun } from "lucide-react";
+import { ChevronRight, Database, Flag, History, Map as MapIcon, Moon, Sun } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { areaColor } from "./color";
 import { type Area, counted, dayOf, type Grouping, innerLabel, isView, label, type Plan } from "./data";
 import { Help } from "./help";
 import { Name } from "./name";
-import { areaHref, changesHref, lookHref, type Route, tableHref } from "./route";
+import { areaHref, changesHref, lookHref, mapHref, type Route, tableHref } from "./route";
 import { Search } from "./search";
 
-export function Sidebar({ plan, route, area, regroup }: { plan: Plan; route: Route; area?: Area; regroup: (by: Grouping) => void }) {
+export function Sidebar({ plan, everything, route, area, regroup }: { plan: Plan; everything?: Plan; route: Route; area?: Area; regroup: (by: Grouping) => void }) {
+  const several = plan.unit === "database";
   return (
     <nav className="sidebar" id="sidebar" aria-label="Tables">
       <a className="home" href="#/" aria-current={route.at === "plan" ? "page" : undefined}>
         <MapIcon aria-hidden="true" />
-        <span>{plan.database}</span>
+        <span>{everything ? "All databases" : plan.database}</span>
       </a>
-      <Search plan={plan} />
+      {plan.within !== undefined && (
+        <a className="home inner" href={mapHref(plan.within)} aria-current={route.at === "database" ? "page" : undefined}>
+          <Database aria-hidden="true" />
+          <span>{plan.within}</span>
+        </a>
+      )}
+      {/* Inside one database it still finds tables of all of them. */}
+      <Search plan={everything ? { ...plan, tables: everything.tables.map((t) => plan.table.get(t.id) ?? t) } : plan} />
       <div className="tree">
         {plan.startHere.length > 0 && (
           <>
             <h2>
-              Start here <small>tables using it</small>
+              Start here <small>{several ? "database" : "tables using it"}</small>
             </h2>
             <ol>
-              {plan.startHere.slice(0, 5).map(({ table, reason }) => {
+              {(several ? takingTurns(plan) : plan.startHere.slice(0, 5)).map(({ table, reason }) => {
                 const t = plan.table.get(table);
                 return (
                   t && (
                     <li key={table} className={areaColor(plan, t.area)}>
                       <a href={tableHref(table)} title={reason} data-table={table}>
-                        <span>{label(t)}</span>
-                        <small>{plan.pointedBy.get(table)}</small>
+                        <span>
+                          <Name>{label(t)}</Name>
+                        </span>
+                        <small>{several ? t.database : plan.pointedBy.get(table)}</small>
                       </a>
                     </li>
                   )
@@ -39,21 +49,23 @@ export function Sidebar({ plan, route, area, regroup }: { plan: Plan; route: Rou
           </>
         )}
         {plan.findings.length > 0 && (
-          <a className="hue-none hints" href={lookHref} aria-current={route.at === "look" ? "page" : undefined}>
+          <a className="hue-none hints" href={lookHref(plan.within)} aria-current={route.at === "look" ? "page" : undefined}>
             <Flag aria-hidden="true" />
             <span>Worth a look</span>
             <small>{plan.findings.length}</small>
           </a>
         )}
         {plan.changes[0] && (
-          <a className="hue-none hints" href={changesHref} aria-current={route.at === "changes" ? "page" : undefined}>
+          <a className="hue-none hints" href={changesHref(plan.within)} aria-current={route.at === "changes" ? "page" : undefined}>
             <History aria-hidden="true" />
             <span>What changed</span>
             <small>{dayOf(plan.changes[0].date, "short")}</small>
           </a>
         )}
         <h2>
-          {plan.schemas > 1 ? (
+          {several ? (
+            "Databases"
+          ) : plan.schemas > 1 ? (
             <span className="switch" role="group" aria-label="Group tables by">
               {(["area", "schema"] as const).map((by) => (
                 <button key={by} type="button" aria-pressed={plan.unit === by} onClick={() => regroup(by)}>
@@ -80,6 +92,12 @@ export function Sidebar({ plan, route, area, regroup }: { plan: Plan; route: Rou
   );
 }
 
+/** The first steps of every database in turn, so that a large one does not crowd out the others. */
+function takingTurns(plan: Plan): Plan["startHere"] {
+  const each = (plan.databases ?? []).map((d) => plan.startHere.filter((s) => plan.table.get(s.table)?.database === d));
+  return [0, 1, 2].flatMap((turn) => each.flatMap((steps) => steps[turn] ?? [])).slice(0, 6);
+}
+
 /** How many tables, or how many views when it has nothing else. */
 function sizeOf(area: Area, plan: Plan): string {
   const tables = area.tables.filter((id) => {
@@ -95,6 +113,7 @@ function Branch({ area, plan, route, current }: { area: Area; plan: Plan; route:
   useEffect(() => {
     if (current) setOpen(true);
   }, [current]);
+  const whole = plan.unit === "database"; // Its rows are databases, and a table's own page says which area it is in.
   const chosen = route.at === "table" ? route.id : route.at === "area" ? route.table : undefined;
   const here = current && open && (chosen ?? true);
   // biome-ignore lint: "here" changes once the row to show exists.
@@ -109,7 +128,7 @@ function Branch({ area, plan, route, current }: { area: Area; plan: Plan; route:
         <button type="button" aria-expanded={open} aria-label={`Tables in ${area.name}`} onClick={() => setOpen(!open)}>
           <ChevronRight />
         </button>
-        <a href={areaHref(area.id)} aria-current={current && !chosen ? "page" : undefined} data-area={area.id}>
+        <a href={whole ? mapHref(area.name) : areaHref(area.id)} aria-current={current && !chosen ? "page" : undefined} data-area={area.id}>
           <span>{area.name}</span>
           <small title={counted(plan, area.tables)}>{sizeOf(area, plan)}</small>
         </a>
@@ -121,7 +140,7 @@ function Branch({ area, plan, route, current }: { area: Area; plan: Plan; route:
             return (
               t && (
                 <li key={id}>
-                  <a href={areaHref(area.id, id)} data-table={id} aria-current={chosen === id ? "page" : undefined}>
+                  <a href={whole ? tableHref(id) : areaHref(area.id, id)} data-table={id} aria-current={chosen === id ? "page" : undefined}>
                     <span>
                       <Name>{innerLabel(t, plan)}</Name>
                     </span>

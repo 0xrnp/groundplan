@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
-import type { Relation, Table } from "../src/data";
-import { findPaths, pairings, reachable, toSql } from "../src/path";
+import type { Plan, Relation, Table } from "../src/data";
+import { telling } from "../src/layout";
+import { findPaths, lengthOf, pairings, reachable, toSql } from "../src/path";
 
 /** "a.b_id>b" is a key, "a.b_id~b" a guess. */
 function plan(...links: string[]) {
@@ -135,4 +136,48 @@ test("SQL quotes what it must, and tells tables of the same name apart", () => {
       '  on archive_order.id = "Line Items".old_id -- a guess: no foreign key says so',
     ].join("\n"),
   );
+});
+
+test("a path into another database is one query in each, whichever way it runs", () => {
+  const known = plan("lines.invoice_id>invoices", "invoices.order_id~orders", "orders.customer_id>customers");
+  for (const [id, database] of [["lines", "billing"], ["invoices", "billing"], ["orders", "shop"], ["customers", "shop"]] as const) known.table.set(id, { ...tableOf(id, id), database });
+  const [out] = findPaths("lines", "customers", known);
+  expect(toSql(out?.steps ?? [], known.table)).toBe(
+    `-- 1. In billing
+select distinct invoices.order_id
+from lines
+join invoices
+  on invoices.id = lines.invoice_id;
+
+-- 2. In shop, with the values from 1
+-- a guess: no foreign key says that these values match
+select *
+from orders
+join customers
+  on customers.id = orders.customer_id
+where orders.id in (...);`,
+  );
+  expect(lengthOf(out?.steps ?? [], known.table)).toBe("3 steps");
+  const [back] = findPaths("orders", "invoices", known);
+  expect(toSql(back?.steps ?? [], known.table)).toBe(
+    `-- 1. In shop
+select distinct orders.id
+from orders;
+
+-- 2. In billing, with the values from 1
+-- a guess: no foreign key says that these values match
+select *
+from invoices
+where invoices.order_id in (...);`,
+  );
+});
+
+test("a line starts at the column of a key that says what it is about", () => {
+  const key = (from: string, to: string, columns: [string, string][]): Relation => ({ from, fromColumns: columns.map((c) => c[0]), to, toColumns: columns.map((c) => c[1]), certainty: "declared" });
+  const link = key("tasks", "sites", [["project_id", "project_id"], ["site_id", "id"]]);
+  const same = key("tasks", "stages", [["project_id", "project_id"], ["stage", "stage"]]);
+  const known = { out: new Map([["tasks", [link, same]]]) } as unknown as Plan;
+  expect(telling(link, known)).toBe("site_id");
+  expect(telling(same, known)).toBe("stage");
+  expect(telling(key("tasks", "users", [["user_id", "id"]]), known)).toBe("user_id");
 });

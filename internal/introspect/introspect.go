@@ -26,9 +26,12 @@ type Result struct {
 	Queries []string
 	// OwnQueriesOnly says that Postgres hid what other users ran.
 	OwnQueriesOnly bool
+	// Others names the other databases of the server that this user may connect to.
+	Others []string
 }
 
 type Options struct {
+	Database     string // Instead of the one the connection string names.
 	QueryHistory bool
 }
 
@@ -51,6 +54,9 @@ func Read(ctx context.Context, dsn string, opts Options) (*Result, error) {
 	if err != nil {
 		// pgx's message can repeat the connection string, password included.
 		return nil, errors.New("the connection string is not valid; expected postgres://user:password@host:5432/database")
+	}
+	if opts.Database != "" {
+		cfg.Database = opts.Database
 	}
 	if cfg.ConnectTimeout == 0 {
 		cfg.ConnectTimeout = 10 * time.Second
@@ -97,6 +103,7 @@ func Read(ctx context.Context, dsn string, opts Options) (*Result, error) {
 		{"triggers", r.triggers},
 		{"view dependencies", r.viewSources},
 		{"enums", r.enums},
+		{"other databases", r.others},
 	} {
 		if err := step.run(ctx); err != nil {
 			return nil, fmt.Errorf("read %s: %w", step.what, err)
@@ -412,6 +419,21 @@ func (r *reader) enums(ctx context.Context) error {
 			return err
 		}
 		r.out.Schema.Enums = append(r.out.Schema.Enums, e)
+		return nil
+	})
+}
+
+func (r *reader) others(ctx context.Context) error {
+	return r.each(ctx, `
+		select datname::text from pg_database
+		where datallowconn and not datistemplate and datname not in (current_database(), 'postgres')
+			and has_database_privilege(oid, 'connect')
+		order by datname collate "C"`, func(rows pgx.Rows) error {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		r.out.Others = append(r.out.Others, name)
 		return nil
 	})
 }

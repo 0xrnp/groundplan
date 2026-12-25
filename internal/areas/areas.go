@@ -23,6 +23,7 @@ const (
 	theme       = 0.4 // The share of tables a word has to cover to be what the area is about.
 	longestName = 34  // Two themes in a longer name than this do not fit a small room.
 	otherName   = "Other tables"
+	onlyName    = "All tables"
 )
 
 // Assign fills in the areas, each table's area, and the reading order. The result depends only
@@ -36,6 +37,15 @@ func Assign(s *model.Schema, previous []model.Area) {
 		s.Areas = g.keep(previous)
 	} else {
 		s.Areas = g.groupAfresh([]model.Area{})
+	}
+	// Alone, there is nothing for them to be other than. Any other name is one that someone chose.
+	for i := range s.Areas {
+		if a := &s.Areas[i]; a.Name == otherName || a.Name == onlyName {
+			a.Name = otherName
+			if len(s.Areas) == 1 {
+				a.Name = onlyName
+			}
+		}
 	}
 	pointedBy := incoming(s)
 	index := map[string]*model.Table{}
