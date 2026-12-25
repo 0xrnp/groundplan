@@ -313,6 +313,8 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
 .help .about[class*="hue-"]:not(.hue-none) h2::before { content: ""; flex-shrink: 0; width: 13px; height: 13px; border-radius: 4px; background: var(--c); }
 .help h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
 .help p { max-width: 62ch; }
+.help p + p { margin-top: 8px; }
+.help p a { text-decoration: underline; text-underline-offset: 3px; }
 .help .about p { margin-top: 8px; font-size: 15px; }
 .marks li, .keys li { display: grid; align-items: center; gap: 14px; padding: 5px 0; }
 .marks li { grid-template-columns: 48px 1fr; }

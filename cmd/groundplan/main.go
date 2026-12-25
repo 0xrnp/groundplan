@@ -26,10 +26,14 @@ import (
 	"github.com/0xrnp/groundplan/internal/site"
 )
 
+// version is set by the release build.
+var version = "dev"
+
 const usage = `groundplan draws a map of a Postgres database for people who have never seen it.
 
   groundplan open  [flags] [connection string]   look at it in your browser
   groundplan build [flags] [connection string]   write it as a website to host or commit
+  groundplan version                             say which version this is
 
 The connection string looks like postgres://user:password@host:5432/database. Leave it out to
 use $DATABASE_URL, which also keeps the password out of your shell history.
@@ -49,6 +53,10 @@ func main() {
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprint(out, usage)
+		return nil
+	}
+	if args[0] == "version" || args[0] == "--version" {
+		fmt.Fprintln(out, "groundplan", version)
 		return nil
 	}
 	// Arguments are never repeated in a message: a misplaced one may be a connection string.
@@ -166,8 +174,15 @@ func summary(out io.Writer, s *model.Schema) {
 			views++
 		}
 	}
-	fmt.Fprintf(out, "%s: %d tables and %d views in %d areas, %d foreign keys, %d more relations found.\n",
-		s.Database, len(s.Tables)-views, views, len(s.Areas), declared, found)
+	fmt.Fprintf(out, "%s: %s and %s in %s, %s, %s found.\n", s.Database, count(len(s.Tables)-views, "table"),
+		count(views, "view"), count(len(s.Areas), "area"), count(declared, "foreign key"), count(found, "more relation"))
+}
+
+func count(n int, one string) string {
+	if n != 1 {
+		one += "s"
+	}
+	return fmt.Sprintf("%d %s", n, one)
 }
 
 // upgraded reports whether another major version of Postgres answered this time, as far as is known.

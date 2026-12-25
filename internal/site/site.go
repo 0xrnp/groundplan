@@ -48,7 +48,7 @@ func app() (fs.FS, error) {
 		return nil, err
 	}
 	if _, err := fs.Stat(web, "index.html"); err != nil {
-		return nil, fmt.Errorf("this build has no web app in it; run \"make web\" and build again")
+		return nil, errors.New("this build has no web app in it, which is what go install gives; use a release, or run \"make build\" in a copy of the repository")
 	}
 	return web, nil
 }

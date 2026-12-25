@@ -1,0 +1,62 @@
+version: 2
+
+project_name: groundplan
+
+before:
+  hooks:
+    - make web # The binaries carry the web app; without it they have nothing to show.
+
+builds:
+  - main: ./cmd/groundplan
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - formats: [tar.gz]
+    # Without the version, so that a script can always fetch the latest one.
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - src: web/public/licences.txt
+        strip_parent: true
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  prerelease: auto # A tag such as v0.2.0-rc1 does not become the latest release,
+  replace_existing_artifacts: true # and a release that failed halfway can be run again.
+
+# Publishes a cask to github.com/0xrnp/homebrew-tap, so `brew install 0xrnp/tap/groundplan` works.
+# The release workflow passes a token that can write to that repository.
+homebrew_casks:
+  - name: groundplan
+    binaries: [groundplan]
+    homepage: https://github.com/0xrnp/groundplan
+    description: Map of a Postgres database for people who have never seen it
+    license: MIT
+    skip_upload: auto # Not for a pre-release.
+    repository:
+      owner: 0xrnp
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    commit_msg_template: "groundplan {{ .Tag }}"
+    # The binary is not signed, so macOS would refuse to run it after a download.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/groundplan"]
+          end
+
+changelog:
+  use: git
+  sort: desc
+  filters:
+    exclude:
+      - '^Merge '

@@ -1,64 +1,149 @@
 # groundplan
 
+[![ci](https://github.com/0xrnp/groundplan/actions/workflows/ci.yml/badge.svg)](https://github.com/0xrnp/groundplan/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/0xrnp/groundplan)](https://github.com/0xrnp/groundplan/releases)
+
 Understand a Postgres database you have never seen. groundplan draws it as a map: areas of tables that
-belong together, down to every table, column and relation, including the relations no foreign key
-declares.
+belong together, down to every table, column and link, including the links no foreign key declares.
 
-This is an early prototype. "groundplan" is a working name.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/map-dark.webp">
+  <img src="docs/map-light.webp" alt="A map of 184 tables in 16 coloured areas such as Customers, Plans and Wallets, with lines between the areas that are linked">
+</picture>
 
-## Try it
+It is one program that runs on your computer. It connects read-only, never reads the rows in your tables,
+and sends nothing anywhere.
 
-You need Go 1.27, Node and pnpm to build it, and a Postgres 13 or newer to look at.
+## What it shows
+
+**The whole, then the parts.** Zoom into an area, then a table, and back out. Each table says what uses it,
+what it points to, and what deleting a row would do.
+
+![The wallets table in the middle, the tables that point to it on the left, those it points to on the right, and a panel with the details](docs/table.webp)
+
+**The way from one table to another.** Press `p` and choose where to go. You get the joins, what each one
+means, the SQL to copy, and a warning when a join would count rows more than once.
+
+![The path from charges to payments through fees and invoices, with the SQL beside it](docs/path.webp)
+
+**What changed.** Each build compares the database with the one before and keeps a history, so you can read
+what last week's migrations did.
+
+![A list of days, each with the tables, columns and indexes that were added, changed or dropped](docs/changes.webp)
+
+**What is worth a look.** Tables without a primary key, foreign keys without an index, and indexes that
+another one covers, the largest tables first. It stays quiet when it cannot tell, and some of what it lists
+may be on purpose.
+
+Press `?` anywhere for an explanation of what is under the mouse, and `/` to search.
+
+The pictures show the open source schema of [Lago](https://github.com/getlago/lago).
+
+## Install
+
+With [Homebrew](https://brew.sh), on macOS or Linux:
 
 ```sh
-make build
-./groundplan open postgres://user:password@localhost:5432/shop
+brew install 0xrnp/tap/groundplan
 ```
 
-It opens a page that only your computer can reach. It reads the structure in a read-only transaction,
-and never reads your rows. Set `DATABASE_URL` instead of passing the connection string to keep the
-password out of your shell history.
+Or download it for macOS or Linux from the [releases page](https://github.com/0xrnp/groundplan/releases),
+unpack it, and put `groundplan` on your `PATH`. The program is not signed, so on macOS run
+`xattr -d com.apple.quarantine groundplan` once after a download from the browser.
 
-Press `?` anywhere for an explanation of what you are looking at, or of the table or area under the
-mouse, and `/` to search. Point at a column to see its link light up, drag a table to move it, and keep
-zooming to go into an area or back out.
+It works with Postgres 13 and newer.
 
-With a table open, press `p` to find the path to another one: the joins between them, what each means, the
-SQL to copy, and a warning when a join would count rows more than once.
+## Look at a database
 
-"Worth a look" in the sidebar lists what stands out in the structure: tables without a primary key, foreign
-keys without an index, and indexes that another one covers. The largest tables come first. It stays quiet
-when it cannot tell, and some of what it lists may be on purpose.
+```sh
+groundplan open postgres://user:password@localhost:5432/shop
+```
 
-A database with several schemas can be shown by schema instead of by area, with the links between them.
+It opens a page that only your computer can reach. Set `DATABASE_URL` instead of passing the connection
+string to keep the password out of your shell history. Any user that can connect will do: it needs no
+rights on the tables.
 
 ## Share it with a team
 
 ```sh
-./groundplan build -o docs/database
+groundplan build -o docs/database
 ```
 
-This writes a small website. Commit the folder, or host it anywhere that serves files, such as GitHub
-Pages. Run it again after a migration: `data/schema.json` only changes when the structure does (or, with
-`--query-history`, the queries), so the Git diff shows what the migration did. `data/stats.json` holds
-row counts and sizes, which change on their own; leave it out of Git if you do not want that noise.
+This writes a small website. Commit the folder, or host it on anything that serves files.
 
-Each build also compares the database with the map it replaces, and adds what is different to
-`data/changes.json`: tables, columns, keys, indexes, checks, triggers, views and enums. "What changed" in the
-sidebar tells it day by day, and each table's page has its own part. Keep the folder between builds, or there
-is nothing to compare with. A renamed table or column shows as one gone and one new.
+Host it where only the right people can open it, and note that GitHub Pages is usually public, even for a
+private repository. The files hold the names of your tables and columns, comments, defaults, enum values,
+the SQL of views, checks, indexes and triggers, and row counts and sizes. They hold no rows. The arguments
+of triggers are left out, because webhooks keep keys there, but a secret written into a view or a default
+would be copied.
 
-When two branches conflict in the folder, take the main branch's version of it and build again.
+Run it again after a migration, into the same folder:
+
+- `data/schema.json` only changes when the structure does (or, with `--query-history`, the queries).
+- `data/changes.json` gets a new day when something is different. A renamed table or column shows as one
+  gone and one new.
+- `data/stats.json` holds row counts and sizes, which change on their own. Leave it out of Git if you do
+  not want that noise.
 
 Tables stay in the area they were in, and new ones join the area they are linked to most. To rename an
 area, change its `name` under `areas` in `data/schema.json`; the next build keeps it. `--regroup` works
 the areas out afresh.
 
-The website shows your table and column names, so host it where only the right people can open it.
+When two branches conflict in the folder, take the main branch's version of it and build again.
 
-## Relations without a foreign key
+### Keep it up to date
 
-A dashed amber line is a relation groundplan worked out, and the table's page says why:
+This GitHub workflow builds the map whenever a migration reaches the main branch. It never sees your real
+database: it runs your migrations on an empty one and maps that. Change the marked lines.
+
+```yaml
+name: database map
+on:
+  push:
+    branches: [main]
+    paths: ["db/migrations/**"] # where your migrations are
+
+concurrency: database-map # One at a time, so that two runs do not push over each other.
+
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shop # the name the map shows
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/shop # the same name
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - run: npm ci && npm run migrate # how your project sets up its database
+      - name: Build the map
+        run: |
+          curl -fsSL https://github.com/0xrnp/groundplan/releases/latest/download/groundplan_linux_amd64.tar.gz | tar -xz -C /tmp groundplan
+          /tmp/groundplan build -o docs/database
+          rm docs/database/data/stats.json # An empty database has no sizes to show.
+      - name: Commit it if it changed
+        run: |
+          git add docs/database
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update the database map"
+          git pull --rebase
+          git push
+```
+
+## Links without a foreign key
+
+A dashed amber line is a link groundplan worked out, and the table's page says why:
 
 - the column's name and type match another table's key, and whether it is indexed
 - a view joins on it
@@ -77,18 +162,29 @@ These schemas name their columns well. Expect less from one that does not.
 
 ## Working on it
 
+You need Go 1.27, Node and pnpm.
+
 ```sh
+make build   # ./groundplan, with the web app inside
 make check   # Go tests, formatting and types
-make e2e     # browser tests in Chromium and WebKit, with made-up databases
+make e2e     # browser tests, with made-up databases
 ```
 
-Before the first `make e2e`, run `cd web && pnpm exec playwright install chromium webkit`. `make test` with
-`GROUNDPLAN_TEST_DSNS` set to one or more connection strings also measures the table above, and compares
-the foreign keys listed as having no index with what Postgres's own planner says (Postgres 16 or newer).
-With `GROUNDPLAN_TEST_SERVER` set to one whose user may create databases, a test makes a small awkward
-database there, checks the whole list for it, and drops it again.
+Before the first `make e2e`, run `cd web && pnpm exec playwright install chromium webkit`. The checks on
+GitHub also run them in Firefox.
+
+Two settings make `make test` compare with real databases:
+
+- `GROUNDPLAN_TEST_DSNS`, one or more connection strings: measures the table above, and compares the
+  foreign keys listed as having no index with what Postgres's own planner says (Postgres 16 or newer).
+- `GROUNDPLAN_TEST_SERVER`, a server whose user may create databases: makes a small awkward database there,
+  checks everything listed as worth a look, and drops it again.
 
 ## Not here yet
 
-AI explanations, notes, a guided tour, a CI job that comments on pull requests, and databases other
-than Postgres.
+AI explanations with your own key, notes, a comment on pull requests that says what a migration changes, and
+databases other than Postgres.
+
+## Licence
+
+[MIT](LICENSE)

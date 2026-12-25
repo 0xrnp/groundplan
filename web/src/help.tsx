@@ -230,6 +230,9 @@ export function Help({ plan, route }: { plan: Plan; route: Route }) {
               groundplan read the structure of the database in a read-only transaction. It never reads the rows. Postgres's own tables and those
               added by extensions are left out, and a partitioned table is shown once.
             </p>
+            <p>
+              It is <a href="licences.txt">built with other people's work</a>.
+            </p>
           </section>
         </div>
       </dialog>
