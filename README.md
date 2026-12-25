@@ -6,6 +6,8 @@
 Understand a Postgres database you have never seen. groundplan draws it as a map: areas of tables that
 belong together, down to every table, column and link, including the links no foreign key declares.
 
+**[Try the live demo](https://0xrnp.github.io/groundplan/)**, with nothing to install.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/map-dark.webp">
   <img src="docs/map-light.webp" alt="A map of 184 tables in 16 coloured areas such as Customers, Plans and Wallets, with lines between the areas that are linked">
