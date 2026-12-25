@@ -177,6 +177,7 @@ export function Erd({
         home={home}
         target={target}
         memory={memory}
+        farBelow={0.4}
         readable={steps ? 0.5 : result?.detail === "names" ? 0.55 : result?.focus ? 0.64 : 0.76}
         largest={1.1}
         label={`Diagram of ${name}`}

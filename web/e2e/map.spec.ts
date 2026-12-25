@@ -270,7 +270,21 @@ test.describe("diagrams", () => {
 
   test("names stay whole when zoomed out", async ({ page, open }) => {
     await open(large, "#/area/events");
-    for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Zoom out" }).click();
+    // Keys stay in sight down to 40%, and only then give way to names.
+    const zoomed = async () => Number.parseInt((await page.locator(".toolbar output").textContent()) ?? "", 10);
+    const keys = card(page, "public.event_kind_1").locator(".rows");
+    await page.getByRole("button", { name: "Keys" }).click();
+    await keys.waitFor();
+    await settled(page);
+    let least = 100;
+    while (await keys.isVisible()) {
+      least = await zoomed();
+      await page.getByRole("button", { name: "Zoom out" }).click();
+      await settled(page);
+    }
+    expect(least).toBeGreaterThanOrEqual(40);
+    expect(least).toBeLessThan(55);
+    expect(await zoomed()).toBeLessThanOrEqual(40);
     await expect(page.locator(".canvas")).toHaveClass(/far/);
     const cut = await page.locator(".card strong span").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
     expect(cut).toEqual([]);
@@ -666,6 +680,23 @@ test.describe("several databases", () => {
     await settled(page);
     await zoom(page, page.locator(".canvas"), 60, 24);
     await expect(page.locator(".database")).toHaveCount(3);
+  });
+
+  test("one pinch goes no further when the next map is slow to appear", async ({ page, open }) => {
+    await open(server);
+    // Holds the page up for longer than a pause between two pinches, once the next map is there.
+    await page.evaluate(() => {
+      new MutationObserver((_, watch) => {
+        if (!document.querySelector(".tile")) return;
+        watch.disconnect();
+        const until = performance.now() + 700;
+        while (performance.now() < until);
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await zoom(page, database(page, "shop"), -60, 30);
+    await expect.poll(() => hash(page)).toBe("#/database/shop");
+    await settled(page);
+    expect(hash(page)).toBe("#/database/shop");
   });
 
   test("search covers all of them and says where each table is", async ({ page, open }) => {

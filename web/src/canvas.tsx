@@ -23,21 +23,30 @@ const furthest = 0.2;
 const inset = { side: 28, bottom: 80 }; // Room for the toolbar below.
 /** Room for the title above, which takes more lines when a lot is linked. */
 const topOf = (el: Element) => Math.max(96, (el.parentElement?.querySelector<HTMLElement>(":scope > .title")?.offsetHeight ?? 0) - 6);
-const farBelow = 0.62; // Under this zoom, small text gives way to large names.
 const pushNeeded = 0.5; // How much further than the limit a reader has to zoom to change level.
 
 /** Where the reader left each drawing, so Back returns to it. */
 const left = new Map<string, Camera>();
 
 /** The pinch under way and the drawing it began on. It changes level once, however long it goes on. */
-const pinch: { on?: Element; last: number; inward: boolean } = { last: 0, inward: false };
+const pinch: { on?: Element; last: number; inward: boolean; waiting: boolean } = { last: 0, inward: false, waiting: false };
 
 function beganOn(el: Element, by: number): boolean {
   const now = performance.now();
-  if (now - pinch.last > 450 || pinch.inward !== by > 1) pinch.on = el; // Turning back is a new one.
+  if ((now - pinch.last > 450 && !pinch.waiting) || pinch.inward !== by > 1) pinch.on = el; // Turning back is a new one.
   pinch.last = now;
   pinch.inward = by > 1;
   return pinch.on === el;
+}
+
+/** Waiting for a new drawing to appear is not a pause in the pinch that asked for it. */
+function appeared() {
+  if (!pinch.on) return;
+  pinch.waiting = true;
+  requestAnimationFrame(() => {
+    pinch.waiting = false;
+    pinch.last = performance.now();
+  });
 }
 
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
@@ -55,6 +64,7 @@ export function Canvas({
   readable,
   largest = 1,
   closest = 2,
+  farBelow = 0.62,
   memory,
   label,
   tools,
@@ -72,6 +82,7 @@ export function Canvas({
   readable: number; // The smallest zoom it opens at,
   largest?: number; // and the largest, for a small drawing on a big screen.
   closest?: number; // How far in a reader can zoom.
+  farBelow?: number; // Under this zoom, small text gives way to large names.
   memory: string; // Names this drawing, to find it as it was left.
   label: string;
   tools?: ReactNode;
@@ -251,6 +262,7 @@ export function Canvas({
       const r = el.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
+    appeared();
     // Zooming on after the limit, in one go, asks for the next level.
     let push = 0;
     let rest = 0;
