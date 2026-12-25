@@ -362,11 +362,24 @@ func (r *reader) triggers(ctx context.Context) error {
 		if err := rows.Scan(&oid, &tr.Name, &tr.Function, &tr.Definition); err != nil {
 			return err
 		}
+		tr.Definition = withoutArguments(tr.Definition)
 		if t := r.table(oid); t != nil {
 			t.Triggers = append(t.Triggers, tr)
 		}
 		return nil
 	})
+}
+
+// withoutArguments hides what a trigger passes to its function. Webhooks keep API keys there, and these
+// files get committed and shared.
+func withoutArguments(definition string) string {
+	const call = " EXECUTE FUNCTION "
+	head, function, ok := strings.Cut(definition, call)
+	name, arguments, _ := strings.Cut(function, "(")
+	if !ok || arguments == ")" {
+		return definition
+	}
+	return head + call + name + "(...)"
 }
 
 func (r *reader) viewSources(ctx context.Context) error {

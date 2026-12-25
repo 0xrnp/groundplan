@@ -2,6 +2,7 @@ package introspect_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"os"
 	"regexp"
@@ -140,6 +141,10 @@ create table replica_1 partition of replica for values from (0) to (10);
 create unique index replica_a on replica (id);
 create unique index replica_b on replica (id);
 alter table replica_1 replica identity using index replica_1_id_idx1;
+
+create function hook() returns trigger language plpgsql as 'begin return new; end';
+create trigger webhook after insert on users for each row execute function hook('https://example.com', '{"Authorization": "Bearer SECRET"}');
+create trigger plain after insert on users for each row execute function hook();
 `
 
 // TestFindings builds a small awkward database, so that what the reader says about indexes and what
@@ -182,6 +187,13 @@ func TestFindings(t *testing.T) {
 	res, err := introspect.Read(t.Context(), u.String(), introspect.Options{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if b, err := json.Marshal(res); err != nil || strings.Contains(string(b), "SECRET") {
+		t.Errorf("a key in a trigger's arguments was read into the map (%v)", err)
+	}
+	triggers := res.Schema.Tables[slices.IndexFunc(res.Schema.Tables, func(t model.Table) bool { return t.Name == "users" })].Triggers
+	if len(triggers) != 2 || !strings.HasSuffix(triggers[0].Definition, "hook()") || !strings.HasSuffix(triggers[1].Definition, "hook(...)") {
+		t.Errorf("got triggers %+v, want both, the second without its arguments", triggers)
 	}
 	var got []string
 	for _, f := range findings.Of(&res.Schema) {
