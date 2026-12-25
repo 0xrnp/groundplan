@@ -29,24 +29,26 @@ const pushNeeded = 0.5; // How much further than the limit a reader has to zoom 
 const left = new Map<string, Camera>();
 
 /** The pinch under way and the drawing it began on. It changes level once, however long it goes on. */
-const pinch: { on?: Element; last: number; inward: boolean; waiting: boolean } = { last: 0, inward: false, waiting: false };
+const pinch: { on?: Element; inward: boolean; over: boolean; watch: number } = { inward: false, over: true, watch: 0 };
 
 function beganOn(el: Element, by: number): boolean {
-  const now = performance.now();
-  if ((now - pinch.last > 450 && !pinch.waiting) || pinch.inward !== by > 1) pinch.on = el; // Turning back is a new one.
-  pinch.last = now;
+  if (pinch.over || pinch.inward !== by > 1) pinch.on = el; // Turning back is a new one.
   pinch.inward = by > 1;
+  pinch.over = false;
+  // It is over after a pause, but a busy computer can stall for as long in the middle of one. So the time
+  // is added up from the frames drawn, and a frame that took long counts as one that did not.
+  let last = performance.now();
+  let paused = 0;
+  const look = () => {
+    const now = performance.now();
+    paused += Math.min(now - last, 34);
+    last = now;
+    if (paused > 450) pinch.over = true;
+    else pinch.watch = requestAnimationFrame(look);
+  };
+  cancelAnimationFrame(pinch.watch);
+  pinch.watch = requestAnimationFrame(look);
   return pinch.on === el;
-}
-
-/** Waiting for a new drawing to appear is not a pause in the pinch that asked for it. */
-function appeared() {
-  if (!pinch.on) return;
-  pinch.waiting = true;
-  requestAnimationFrame(() => {
-    pinch.waiting = false;
-    pinch.last = performance.now();
-  });
 }
 
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
@@ -262,7 +264,6 @@ export function Canvas({
       const r = el.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
-    appeared();
     // Zooming on after the limit, in one go, asks for the next level.
     let push = 0;
     let rest = 0;

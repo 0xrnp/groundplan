@@ -682,15 +682,19 @@ test.describe("several databases", () => {
     await expect(page.locator(".database")).toHaveCount(3);
   });
 
-  test("one pinch goes no further when the next map is slow to appear", async ({ page, open }) => {
+  test("one pinch goes no further on a computer that keeps stalling", async ({ page, open }) => {
     await open(server);
-    // Holds the page up for longer than a pause between two pinches, once the next map is there.
+    // From when the next map is there, the page is held up again and again for longer than a pause between two pinches.
     await page.evaluate(() => {
+      const hold = () => {
+        const until = performance.now() + 600;
+        while (performance.now() < until);
+      };
       new MutationObserver((_, watch) => {
         if (!document.querySelector(".tile")) return;
         watch.disconnect();
-        const until = performance.now() + 700;
-        while (performance.now() < until);
+        hold();
+        for (const after of [1, 2, 3, 4]) setTimeout(hold, after * 640);
       }).observe(document.body, { childList: true, subtree: true });
     });
     await zoom(page, database(page, "shop"), -60, 30);
