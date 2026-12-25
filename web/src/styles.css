@@ -481,7 +481,10 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
   .sidebar dialog { visibility: visible; } /* Search and help open over the page, with or without the menu. */
   .title { padding: 14px 16px 22px 62px; }
   .title .linked, .title .chip { display: none; }
-  .look { padding: 104px 16px 32px; }
+  /* A title takes as many lines as it needs, and what is below starts after it. */
+  .stage:has(> .area-list, > .look) { display: flex; flex-direction: column; }
+  .stage:has(> .area-list, > .look) > .title { position: relative; flex-shrink: 0; }
+  .area-list, .look { position: relative; inset: auto; flex: 1; min-height: 0; margin-top: -18px; padding: 18px 14px 20px; }
   .drawer { border-left: 0; border-top: 1px solid var(--edge); border-radius: 16px 16px 0 0; }
   .drawer.open { height: 68dvh; }
   .drawer:not(.open) .body { display: none; }

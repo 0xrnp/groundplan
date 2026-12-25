@@ -834,6 +834,18 @@ test.describe("on a phone", () => {
   /** Everything in a list item is inside it, however long the list is. */
   const whole = (page: Page) => page.locator(".area-list li").evaluateAll((all) => all.every((e) => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1));
 
+  test("a long title moves what is below it down", async ({ page, open }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    for (const [at, below] of [["", ".area-list .tile"], ["#/look", ".look section"]] as const) {
+      await open(untidy, at);
+      await page.reload();
+      const first = await box(page.locator(below).first());
+      const text = await box(page.locator(".title p"));
+      expect(text.height).toBeGreaterThan(50); // Three lines or more.
+      expect(first.y).toBeGreaterThanOrEqual(text.y + text.height);
+    }
+  });
+
   test("a long list is not squeezed", async ({ page, open }) => {
     await open(large);
     await expect(page.locator(".area-list li")).toHaveCount(42);
