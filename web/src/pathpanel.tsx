@@ -81,7 +81,7 @@ export function PathPanel({
             This pairs every {name(p.left)} row with every {name(p.right)} row of the same {name(p.shared)} row, so sums over it count things more than once.
           </p>
         ))}
-        {anywhere.length > 0 && (
+        {anywhere.length > 0 && !paths.some((p) => p.steps.length === 1) && (
           <p className="caution">{anywhere.join(" and ")} can point to different tables, so there may be a more direct link that no key shows.</p>
         )}
         <div className="sql">

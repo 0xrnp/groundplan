@@ -136,6 +136,16 @@ function Site({ plans }: { plans: Plans }) {
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);
   }, [plan, open]);
+  // A pinch can outlast the map it began on. Until the next map is drawn nothing on it takes the pinch,
+  // and the browser would zoom the whole page instead. Pages of text keep the browser's own zoom.
+  useEffect(() => {
+    const pinch = (e: WheelEvent) => {
+      const stage = (e.target as Element | null)?.closest?.(".stage");
+      if ((e.ctrlKey || e.metaKey) && stage && !stage.querySelector(".look, .message, .area-list")) e.preventDefault();
+    };
+    addEventListener("wheel", pinch, { passive: false });
+    return () => removeEventListener("wheel", pinch);
+  }, []);
   // On a phone the panel starts as a header; this is the table whose panel is open.
   const column = route.at === "table" ? route.column : undefined;
   const [panel, setPanel] = useState(column && table?.id);

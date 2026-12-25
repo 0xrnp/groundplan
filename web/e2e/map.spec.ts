@@ -16,7 +16,7 @@ const test = base.extend<{ open: Open; expectErrors: boolean }>({
       await page.route("**/data/stats.json", (r) => r.fulfill({ json: { serverVersion: "18", tables } }));
       await page.route("**/data/changes.json", (r) => r.fulfill({ json: changes }));
       await page.goto(`/${hash}`);
-      await page.locator(".tile, .card, .area-list li, .look, .message").first().waitFor();
+      await page.locator(".tile, .card, .area-list li, .look, .message:not(.late)").first().waitFor(); // "Reading the map" is .late.
       await settled(page);
     });
     if (!expectErrors) expect(errors, "errors on the page").toEqual([]);
@@ -29,22 +29,26 @@ const tile = (page: Page, id: string) => page.locator(`.tile[data-area="${id}"]`
 const camera = (page: Page) => page.locator(".layer").evaluate((e) => e.style.transform);
 const hash = (page: Page) => decodeURIComponent(new URL(page.url()).hash);
 
-/** Waits until the camera and the tables have stopped gliding. */
-async function settled(page: Page) {
-  let last = "";
-  let same = 0; // One equal reading can be a busy machine between two frames.
-  await expect
-    .poll(
-      async () => {
-        const now = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".layer, .card")].map((e) => JSON.stringify(e.getBoundingClientRect())).join());
-        same = now === last ? same + 1 : 0;
-        last = now;
-        return same;
-      },
-      { intervals: [100] },
-    )
-    .toBeGreaterThanOrEqual(3);
-}
+/**
+ * Waits until the camera and the tables have stopped gliding. It counts frames the browser has drawn,
+ * not time: a busy machine can go a while without drawing one, and everything looks still until then.
+ */
+const settled = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let last = "";
+        let since = 0;
+        let frames = 0;
+        const look = (now: number) => {
+          const at = [...document.querySelectorAll<HTMLElement>(".layer, .card")].map((e) => JSON.stringify(e.getBoundingClientRect())).join();
+          if (at !== last) [last, since, frames] = [at, now, 0];
+          else if (++frames >= 8 && now - since >= 250) return done();
+          requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+  );
 
 async function box(l: Locator) {
   const b = await l.boundingBox();
@@ -141,6 +145,19 @@ test.describe("moving between levels", () => {
     await settled(page);
     await zoom(page, page.locator(".canvas"), 60, 24);
     await expect(page.locator(".tile")).toHaveCount(5);
+  });
+
+  test("a pinch that goes on while the next map opens never zooms the page", async ({ page, open }) => {
+    await open(shop);
+    await page.evaluate(() => {
+      addEventListener("wheel", (e) => {
+        if (e.ctrlKey && !e.defaultPrevented) document.body.dataset.leaked = "true";
+      });
+    });
+    await zoom(page, tile(page, "orders"), -60, 60);
+    await expect.poll(() => hash(page)).toBe("#/area/orders");
+    await expect(page.locator("body")).not.toHaveAttribute("data-leaked");
+    expect(await page.evaluate(() => innerWidth)).toBe(1440); // Firefox would remember it for the site.
   });
 
   test("nothing stops the flight into an area", async ({ page, open }) => {
@@ -444,6 +461,15 @@ test.describe("a path between two tables", () => {
     await page.keyboard.press("Escape");
     await page.keyboard.press("/");
     await expect(page.locator(".search h2")).toHaveCount(0); // The question was taken back.
+  });
+
+  test("mentions a more direct link only when there is not one already", async ({ page, open }) => {
+    const path = (from: string, to: string) => `#/path/public.${from}/public.${to}`;
+    await open(shop, path("payments", "refunds"));
+    await expect(page.locator(".steps li")).toHaveCount(1);
+    await expect(page.locator(".caution", { hasText: "more direct link" })).toHaveCount(0);
+    await page.goto(`/${path("payments", "products")}`);
+    await expect(page.locator(".caution", { hasText: "more direct link" })).toContainText("payments.payable_id can point to different tables");
   });
 
   test("says when there is none", async ({ page, open }) => {
