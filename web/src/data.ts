@@ -1,5 +1,6 @@
 /** The shape of data/schema.json and data/stats.json; internal/model/model.go is the source. */
-export type Certainty = "declared" | "likely" | "possible";
+/** "confirmed" is a link no foreign key declares, which the team says is right. */
+export type Certainty = "declared" | "confirmed" | "likely" | "possible";
 
 export interface Column {
   name: string;
@@ -43,6 +44,15 @@ export interface Relation {
   onUpdate?: string;
 }
 
+export const isGuess = (r: Relation) => r.certainty === "likely" || r.certainty === "possible";
+
+/** For a list where it is already said that these are links no foreign key declares. */
+export const briefWhy = (r: Relation) => (isGuess(r) ? `${r.certainty === "likely" ? "Likely" : "Possible"}: ${r.evidence?.join("; ")}.` : "Confirmed by your team.");
+
+/** Why a link that no foreign key declares is on the map. */
+export const whyOf = (r: Relation) =>
+  isGuess(r) ? `${r.certainty === "likely" ? "Likely" : "Possible"}, no foreign key: ${r.evidence?.join("; ")}.` : "No foreign key; your team confirmed it.";
+
 export type FindingKind = "no-primary-key" | "unindexed-foreign-key" | "redundant-index";
 
 /** Something about a table that is worth a second look. */
@@ -74,12 +84,14 @@ export interface Area {
   name: string;
   tables: string[];
   database?: string; // On a map of several.
+  note?: string; // What the team wrote about it.
 }
 
 interface Schema {
   version: number;
   database: string;
   databases?: string[]; // When the map covers several.
+  factsOnly?: boolean; // The page's own: guesses are hidden, so an absent link proves nothing.
   areas: Area[];
   startHere: { table: string; reason: string }[];
   tables: Table[];
@@ -138,7 +150,15 @@ async function read<T>(file: string): Promise<T> {
 }
 
 /** The same tables, grouped both ways, and on a map of several databases also by database. */
-export type Plans = Record<Grouping, Plan> & { databases?: Plan };
+/** The two ways a database's tables can be grouped. */
+export type Groupings = Record<Grouping, Plan>;
+
+export type Plans = Groupings & {
+  databases?: Plan;
+  /** How many links are guesses, and the same map without them. */
+  guesses: number;
+  facts?: Plans;
+};
 
 export async function loadPlans(): Promise<Plans> {
   const [schema, stats, changes] = await Promise.all([
@@ -151,11 +171,30 @@ export async function loadPlans(): Promise<Plans> {
     throw new Error(`schema.json is format ${schema.version}, and this page reads up to ${supported}`);
   }
   schema.findings ??= []; // A folder written before there were any.
+  const guesses = schema.relations.filter(isGuess).length;
+  const all = plansOf(schema, stats.tables, changes, guesses);
+  return guesses > 0 ? { ...all, facts: plansOf(withoutGuesses(schema), stats.tables, changes, guesses) } : all;
+}
+
+function plansOf(schema: Schema, stats: Record<string, TableStat>, changes: Change[], guesses: number): Plans {
   return {
-    area: index(schema, stats.tables, changes, "area"),
-    schema: index(bySchema(schema), stats.tables, changes, "schema"),
-    ...(schema.databases ? { databases: index(byDatabase(schema, schema.databases), stats.tables, changes, "database") } : {}),
+    guesses,
+    area: index(schema, stats, changes, "area"),
+    schema: index(bySchema(schema), stats, changes, "schema"),
+    ...(schema.databases ? { databases: index(byDatabase(schema, schema.databases), stats, changes, "database") } : {}),
   };
+}
+
+/** Only what a foreign key or the team says. Tables stay in their areas; the drawings are laid out from the links left. */
+function withoutGuesses(s: Schema): Schema {
+  const relations = s.relations.filter((r) => !isGuess(r));
+  const using = (table: string) => new Set(relations.filter((r) => r.to === table && r.from !== table).map((r) => r.from)).size;
+  const startHere = s.startHere
+    .map(({ table }) => ({ table, uses: using(table) }))
+    .filter((e) => e.uses > 1)
+    .sort((a, b) => b.uses - a.uses)
+    .map(({ table, uses }) => ({ table, reason: `${uses} tables point to it` }));
+  return { ...s, relations, startHere, factsOnly: true };
 }
 
 export const schemaGroup = (name: string) => `schema:${name}`;
@@ -214,7 +253,7 @@ export function within(plan: Plan, database: string): Plan {
 }
 
 /** Several well filled schemas are how the database's own authors grouped it, so that comes first. */
-export function naturalGrouping({ schema }: Plans): Grouping {
+export function naturalGrouping({ schema }: Groupings): Grouping {
   const filled = schema.areas.filter((a) => a.tables.length >= 3);
   const largest = schema.areas[0]?.tables.length ?? 0;
   return filled.length >= 3 && largest < schema.tables.length * 0.8 ? "schema" : "area";

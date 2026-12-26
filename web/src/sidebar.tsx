@@ -1,13 +1,24 @@
 import { ChevronRight, Database, Flag, History, Map as MapIcon, Moon, Sun } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { areaColor } from "./color";
-import { type Area, counted, dayOf, type Grouping, innerLabel, isView, label, type Plan } from "./data";
+import { type Area, counted, dayOf, type Grouping, innerLabel, isView, label, type Plan, plural } from "./data";
 import { Help } from "./help";
 import { Name } from "./name";
 import { areaHref, changesHref, lookHref, mapHref, type Route, tableHref } from "./route";
 import { Search } from "./search";
 
-export function Sidebar({ plan, everything, route, area, regroup }: { plan: Plan; everything?: Plan; route: Route; area?: Area; regroup: (by: Grouping) => void }) {
+interface Props {
+  plan: Plan;
+  everything?: Plan;
+  route: Route;
+  area?: Area;
+  regroup: (by: Grouping) => void;
+  guesses: number;
+  factsOnly: boolean;
+  setFactsOnly: (only: boolean) => void;
+}
+
+export function Sidebar({ plan, everything, route, area, regroup, guesses, factsOnly, setFactsOnly }: Props) {
   const several = plan.unit === "database";
   return (
     <nav className="sidebar" id="sidebar" aria-label="Tables">
@@ -84,6 +95,13 @@ export function Sidebar({ plan, everything, route, area, regroup }: { plan: Plan
           ))}
         </ul>
       </div>
+      {guesses > 0 && (
+        <label className="facts-only" title="Show only what a foreign key or your team says">
+          <input type="checkbox" checked={factsOnly} onChange={(e) => setFactsOnly(e.target.checked)} />
+          Facts only
+          <small>{factsOnly ? `${plural(guesses, "guess", "guesses")} hidden` : plural(guesses, "guess", "guesses")}</small>
+        </label>
+      )}
       <div className="foot">
         <Help plan={plan} route={route} />
         <Theme />

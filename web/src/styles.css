@@ -107,6 +107,9 @@ kbd { font: 500 12px/18px var(--mono); padding: 0 6px; border: 1px solid var(--e
 .branch + ul { margin: 1px 0 6px 22px; padding-left: 8px; border-left: 1px solid var(--edge); }
 .branch + ul a { min-height: 28px; padding: 3px 9px; font-size: 13px; color: var(--quiet); }
 .branch + ul a:hover, .branch + ul a[aria-current] { color: var(--ink); }
+.facts-only { display: flex; align-items: center; gap: 8px; margin: 0 10px; padding: 8px 2px; border-top: 1px solid var(--edge); cursor: pointer; }
+.facts-only input { width: 14px; height: 14px; margin: 0; flex: none; accent-color: var(--accent); }
+.facts-only small { margin-left: auto; color: var(--quiet); }
 .foot { display: flex; align-items: center; gap: 4px; margin: 0 10px; padding: 7px 0; border-top: 1px solid var(--edge); }
 .ask { flex: 1; display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 8px 0 10px; border-radius: 8px; color: var(--quiet); }
 .ask:hover { background: var(--hover); color: var(--ink); }
@@ -365,6 +368,13 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
 .target .why, .across .why { margin-top: 5px; font-size: 13px; line-height: 1.45; color: var(--guess); }
 .across { margin-top: 10px; }
 .across > div + div { margin-top: 12px; }
+.answer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; color: var(--quiet); }
+.answer span { flex-basis: 100%; }
+.answer button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 2px 9px; border: 1px solid var(--edge); border-radius: 7px; }
+.answer button:hover { color: var(--ink); }
+.answer svg { width: 13px; height: 13px; }
+.why.sure { color: var(--quiet) !important; }
+.title p.note, .tile .note { color: var(--ink); white-space: pre-line; }
 /* A table of another database, seen from inside one. */
 .card.outside { border-style: dashed; border-color: color-mix(in oklab, var(--guess) 55%, var(--edge)); }
 .outside-of { flex-shrink: 0; padding: 0 7px; border-radius: 6px; font-size: 12px; line-height: 19px; font-weight: 500; white-space: nowrap; color: var(--guess); background: color-mix(in oklab, var(--guess) 10%, var(--raised)); }

@@ -5,7 +5,7 @@ interface Database {
   version: number;
   database: string;
   databases?: string[];
-  areas: { id: string; name: string; tables: string[]; database?: string }[];
+  areas: { id: string; name: string; tables: string[]; database?: string; note?: string }[];
   startHere: { table: string; reason: string }[];
   tables: Table[];
   relations: Relation[];
@@ -252,3 +252,13 @@ export const fleet = ((): Database => {
     ],
   );
 })();
+
+/** A shop whose team has confirmed one guess and written a note about an area. */
+export const answered: Database = {
+  ...database("answered", {
+    Customers: ["customers", "addresses: customer_id>customers"],
+    Orders: ["orders: customer_id>customers address_id~addresses", "refunds: order_id~orders customer_id~customers"],
+  }),
+};
+answered.areas[1] = { ...(answered.areas[1] as (typeof answered.areas)[number]), note: "Ask the shop team" };
+for (const r of answered.relations) if (r.fromColumns[0] === "address_id") Object.assign(r, { certainty: "confirmed", evidence: undefined });

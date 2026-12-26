@@ -24,6 +24,7 @@ type Area struct {
 	Name     string   `json:"name"`
 	Tables   []string `json:"tables"`             // Most connected first.
 	Database string   `json:"database,omitempty"` // On a map of several.
+	Note     string   `json:"note,omitempty"`     // What the team wrote about it.
 }
 
 // Start is one step of the suggested reading order.
@@ -152,9 +153,10 @@ type Enum struct {
 type Certainty string
 
 const (
-	Declared Certainty = "declared" // A foreign key says so.
-	Likely   Certainty = "likely"
-	Possible Certainty = "possible"
+	Declared  Certainty = "declared"  // A foreign key says so.
+	Confirmed Certainty = "confirmed" // Someone on the team says so, in groundplan.json.
+	Likely    Certainty = "likely"
+	Possible  Certainty = "possible"
 )
 
 // Relation says that rows of From point to a row of To.

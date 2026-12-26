@@ -2,7 +2,7 @@ import { KeyRound, Link2, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { areaColor } from "./color";
-import { counted, isView, label, outsideOf, type Plan, plural, rowCount, type Table } from "./data";
+import { counted, isView, label, outsideOf, type Plan, plural, rowCount, type Table, isGuess } from "./data";
 import type { Route } from "./route";
 
 const list = (names: string[]) =>
@@ -40,7 +40,7 @@ function AboutTable({ table, plan }: { table: Table; plan: Plan }) {
   const to = (plan.out.get(table.id) ?? []).map((r) => r.to).filter((id) => id !== table.id);
   const n = plan.pointedBy.get(table.id) ?? 0;
   const rows = rowCount(plan.stats[table.id]);
-  const guesses = (plan.out.get(table.id) ?? []).filter((r) => r.certainty !== "declared").length;
+  const guesses = (plan.out.get(table.id) ?? []).filter(isGuess).length;
   return (
     <>
       <h2 tabIndex={-1}>{label(table)}</h2>
@@ -56,11 +56,15 @@ function AboutTable({ table, plan }: { table: Table; plan: Plan }) {
           affect them.
         </p>
       ) : (
-        <p>No other table points to it, so other tables do not depend on its rows.</p>
+        <p>
+          {plan.factsOnly
+            ? "No foreign key or confirmed link points to it. Guesses are hidden, so other tables may still depend on its rows."
+            : "No other table points to it, so other tables do not depend on its rows."}
+        </p>
       )}
       {to.length > 0 && <p>Each of its rows can point to {list(names(plan, to, 4))}{new Set(to).size > 4 ? " and more" : ""}.</p>}
       {table.readsFrom && <p>It reads from {list(names(plan, table.readsFrom, 4))}{table.readsFrom.length > 4 ? " and more" : ""}.</p>}
-      {guesses > 0 && <p>{plural(guesses, "of its links has", "of its links have")} no foreign key. The panel says why each one is likely.</p>}
+      {guesses > 0 && <p>{plural(guesses, "of its links is a guess", "of its links are guesses")}. The panel says why.</p>}
     </>
   );
 }
@@ -130,8 +134,8 @@ function AboutDatabases({ plan }: { plan: Plan }) {
       <h2 tabIndex={-1}>{plural(plan.areas.length, "database")} on one server</h2>
       <p>Each box is a database, with the groups of tables in it. Click its name to go in, or a group to go straight there.</p>
       <p>
-        A dashed line says that one relies on another, and through which columns. Postgres cannot declare such links, so groundplan goes by names and types. Click
-        a line's label to see every table involved, and why.
+        A line says that one relies on another, and through which columns. Postgres cannot declare such links: a dashed one is groundplan's guess from names and
+        types, and a solid one was confirmed by your team. Click a line's label to see every table involved, and why.
       </p>
     </>
   );
@@ -168,7 +172,7 @@ const marks: { mark: ReactNode; text: string }[] = [
         <path d="M2 7H42" strokeDasharray="6 5" />
       </svg>
     ),
-    text: "A link groundplan found. The database does not declare it, so check the reason given.",
+    text: "A link groundplan guessed. The database does not declare it, so check the reason given. Someone who knows can answer it in groundplan.json.",
   },
   {
     mark: (

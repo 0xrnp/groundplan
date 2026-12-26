@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test as base } from "@playwright/test";
 import type { Change } from "../src/data";
-import { awkward, empty, fleet, history, large, schemas, server, shop, untidy } from "./databases";
+import { answered, awkward, empty, fleet, history, large, schemas, server, shop, untidy } from "./databases";
 
 /** Opens a page of a database once its first drawing has settled. */
 type Open = (db: { database: string; rows?: Record<string, number> }, hash?: string, changes?: Change[]) => Promise<void>;
@@ -883,5 +883,50 @@ test.describe("on a phone", () => {
     await expect(page.locator(".drawer .body")).toBeHidden();
     await page.getByRole("button", { name: "Details" }).click();
     await expect(page.locator(".drawer .body")).toBeVisible();
+  });
+});
+
+test.describe("what the team has said", () => {
+  const addresses = "#/table/public.addresses";
+
+  test("a confirmed link is not shown as a guess, and an area carries its note", async ({ page, open }) => {
+    await open(answered, addresses);
+    await expect(page.locator(".drawer")).toContainText("No foreign key; your team confirmed it.");
+    await expect(page.locator(".drawer .chip.guess")).toHaveCount(0);
+    await open(answered, "#/area/orders");
+    await page.reload();
+    await expect(page.locator(".title .note")).toHaveText("Ask the shop team");
+  });
+
+  test("a guess can be copied as an answer", async ({ page, open, browserName }) => {
+    await page.addInitScript(() => {
+      navigator.clipboard.writeText = async (text) => void Object.assign(window, { copied: text });
+    });
+    await open(answered, "#/table/public.refunds");
+    await page.locator(".drawer").getByRole("button", { name: "Copy “wrong”" }).first().click();
+    const line = await page.evaluate(() => (window as unknown as { copied?: string }).copied ?? "");
+    expect(JSON.parse(line), browserName).toMatchObject({ from: "public.refunds", toColumn: "id", right: false });
+  });
+
+  test("facts only hides the guesses and is remembered", async ({ page, open }) => {
+    await open(answered);
+    await expect(page.locator(".title p")).toContainText("more link");
+    await page.getByRole("checkbox", { name: /Facts only/ }).check();
+    await expect(page.locator(".title p")).not.toContainText("more link");
+    await expect(page.locator(".title p")).toContainText("your team confirmed");
+    await page.reload();
+    await expect(page.getByRole("checkbox", { name: /Facts only/ })).toBeChecked();
+    await expect(page.locator(".facts-only small")).toContainText("hidden");
+  });
+
+  test("facts only never says that nothing depends on a table", async ({ page, open }) => {
+    await open(answered, "#/table/public.refunds");
+    await page.getByRole("checkbox", { name: /Facts only/ }).check();
+    await expect(page.locator(".title p")).toContainText("Guesses are hidden");
+  });
+
+  test("there is no switch without guesses", async ({ page, open }) => {
+    await open(schemas);
+    await expect(page.locator(".facts-only")).toHaveCount(0);
   });
 });

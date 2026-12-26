@@ -2,7 +2,7 @@ import { ArrowLeftRight, Check, ChevronUp, Copy, X } from "lucide-react";
 import { useMemo } from "react";
 import { areaColor } from "./color";
 import { canCopy, useCopy } from "./copy";
-import { label, type Plan, pointsAnywhere, type Table } from "./data";
+import { label, type Plan, pointsAnywhere, type Table, whyOf, isGuess } from "./data";
 import { Name } from "./name";
 import { crosses, lengthOf, optional, type Path, pairings, type Step, toSql } from "./path";
 import { pathHref, tableHref } from "./route";
@@ -113,7 +113,7 @@ export function PathPanel({
                 </span>
               </p>
               <p>{meaning(s, plan)}</p>
-              {s.relation.certainty !== "declared" && <p className="why">A guess, no foreign key: {s.relation.evidence?.join("; ")}.</p>}
+              {s.relation.certainty !== "declared" && <p className={isGuess(s.relation) ? "why" : "why sure"}>{whyOf(s.relation)}</p>}
               {s.others.length > 0 && (
                 <p>
                   Also linked through {s.others.map((o) => `${name(o.from)}.${o.fromColumns.join(" + ")}`).join(", ")}, which means something else.

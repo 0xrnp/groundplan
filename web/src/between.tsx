@@ -1,5 +1,6 @@
+import { Answer } from "./answer";
 import { ChevronUp, X } from "lucide-react";
-import { type Bridge, label, type Plan, plural } from "./data";
+import { type Bridge, label, type Plan, plural, briefWhy, isGuess } from "./data";
 import { Name } from "./name";
 import { mapHref, tableHref } from "./route";
 
@@ -44,10 +45,11 @@ export function BetweenPanel({ bridge: { from, to, links }, plan, open, setOpen 
                     <Name>{name(r.from)}</Name>
                   </a>
                   <code>{r.fromColumns.join(" + ")}</code>
+                  {isGuess(r) && <Answer guesses={[r]} />}
                 </li>
               ))}
             </ul>
-            {[...new Set(same.map((r) => `${r.certainty === "likely" ? "Likely" : "Possible"}: ${r.evidence?.join("; ")}.`))].map((why) => (
+            {[...new Set(same.map((r) => briefWhy(r)))].map((why) => (
               <p key={why} className="why">
                 {why}
               </p>

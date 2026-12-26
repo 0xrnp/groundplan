@@ -1,4 +1,4 @@
-import { type Certainty, type Plan, plural, type Relation, type Table } from "./data";
+import { type Certainty, type Plan, plural, type Relation, type Table, isGuess } from "./data";
 
 /** One join on the way from one table to the next. */
 export interface Step {
@@ -21,7 +21,7 @@ type Known = Pick<Plan, "relations" | "pointedBy" | "table">;
 const most = 4; // Routes to offer,
 const tries = 12; // and how many to look at to find them.
 const worse = 4; // One that costs this much more than the best is not worth showing.
-const doubt: Record<Certainty, number> = { declared: 0, likely: 0.5, possible: 2.2 }; // A longer route of real keys comes before a doubtful shortcut.
+const doubt: Record<Certainty, number> = { declared: 0, confirmed: 0, likely: 0.5, possible: 2.2 }; // A longer route of real keys comes before a doubtful shortcut.
 
 export const optional = (r: Relation, plan: Pick<Plan, "table">) =>
   plan.table.get(r.from)?.columns.some((c) => c.nullable && r.fromColumns.includes(c.name)) ?? false;
@@ -219,7 +219,7 @@ function joined(start: string, steps: Step[], table: Map<string, Table>): { ref:
   };
   const joins = steps.map(({ to, relation: r }) => {
     const on = r.fromColumns.map((c, i) => `${ref(r.to)}.${quote(r.toColumns[i] ?? "")} = ${ref(r.from)}.${quote(c)}`).join("\n  and ");
-    return `join ${full(to)}\n  on ${on}${r.certainty === "declared" ? "" : " -- a guess: no foreign key says so"}`;
+    return `join ${full(to)}\n  on ${on}${isGuess(r) ? " -- a guess: no foreign key says so" : ""}`;
   });
   return { ref, lines: [`from ${full(start)}`, ...joins] };
 }
@@ -249,7 +249,7 @@ export function toSql(steps: Step[], table: Map<string, Table>): string {
     const near = leaves && (leaves.up ? leaves.relation.fromColumns : leaves.relation.toColumns)[0];
     const far = came && (came.up ? came.relation.toColumns : came.relation.fromColumns)[0];
     return [
-      ...(came && came.relation.certainty !== "declared" ? ["-- a guess: no foreign key says that these values match"] : []),
+      ...(came && isGuess(came.relation) ? ["-- a guess: no foreign key says that these values match"] : []),
       leaves && near ? `select distinct ${ref(leaves.from)}.${quote(near)}` : "select *",
       ...lines,
       ...(far ? [`where ${ref(start)}.${quote(far)} in (...)`] : []),

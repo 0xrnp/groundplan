@@ -24,6 +24,7 @@ import (
 	"github.com/0xrnp/groundplan/internal/infer"
 	"github.com/0xrnp/groundplan/internal/introspect"
 	"github.com/0xrnp/groundplan/internal/model"
+	"github.com/0xrnp/groundplan/internal/notes"
 	"github.com/0xrnp/groundplan/internal/several"
 	"github.com/0xrnp/groundplan/internal/site"
 )
@@ -69,6 +70,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("groundplan "+cmd, flag.ContinueOnError)
 	databases := fs.String("databases", "", "put several databases of this server on one map, as in orders,billing")
 	history := fs.Bool("query-history", false, "also find relations in the queries pg_stat_statements has seen")
+	notesFile := fs.String("notes", defaultNotes, "your team's file of right and wrong links and notes on areas")
 	dir, port, quiet, regroup := new(string), new(int), new(bool), new(bool)
 	if cmd == "build" {
 		dir = fs.String("o", "groundplan-site", "folder to write the website to")
@@ -116,9 +118,18 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if slices.ContainsFunc(names, func(name string) bool { return strings.Contains(name, "://") || strings.Contains(name, "=") }) {
 		return errors.New("--databases takes names, as in orders,billing; the connection string goes last")
 	}
-	data, err := load(ctx, out, dsn, names, *history, keep)
+	asked := false
+	fs.Visit(func(f *flag.Flag) { asked = asked || f.Name == "notes" })
+	team, err := readNotes(*notesFile, asked)
 	if err != nil {
 		return err
+	}
+	data, err := load(ctx, out, dsn, names, *history, keep, team)
+	if err != nil {
+		return err
+	}
+	for _, stale := range team.Finish(data.Schema) {
+		fmt.Fprintf(os.Stderr, "groundplan: in %s, %s\n", *notesFile, stale)
 	}
 	summary(out, data.Schema)
 	if cmd == "build" {
@@ -138,6 +149,24 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	return serve(ctx, out, *data, *port, !*quiet)
 }
 
+const defaultNotes = "groundplan.json"
+
+// readNotes reads the team's file. Most have none yet, so only one that was asked for has to be there.
+func readNotes(file string, asked bool) (notes.Notes, error) {
+	content, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) && !asked {
+		return notes.Notes{}, nil
+	}
+	if err != nil {
+		return notes.Notes{}, fmt.Errorf("read the notes: %w", err)
+	}
+	n, err := notes.Read(content)
+	if err != nil {
+		return notes.Notes{}, fmt.Errorf("mend %s: %w", file, err)
+	}
+	return n, nil
+}
+
 // split reads a list such as "orders, billing", without repeats.
 func split(list string) []string {
 	var out []string
@@ -151,10 +180,10 @@ func split(list string) []string {
 
 // load reads the named databases, or the one the connection string names. If one of several cannot be
 // read there is no map, since half of one would look like a whole one.
-func load(ctx context.Context, out io.Writer, dsn string, names []string, history bool, before *model.Schema) (*site.Data, error) {
+func load(ctx context.Context, out io.Writer, dsn string, names []string, history bool, before *model.Schema, team notes.Notes) (*site.Data, error) {
 	if len(names) < 2 {
 		name := strings.Join(names, "")
-		res, err := read(ctx, dsn, name, history, before, true)
+		res, err := read(ctx, dsn, name, history, before, true, team)
 		if err != nil {
 			return nil, err
 		}
@@ -166,7 +195,7 @@ func load(ctx context.Context, out io.Writer, dsn string, names []string, histor
 	var schemas []*model.Schema
 	var stats []*model.Stats
 	for _, name := range names {
-		res, err := read(ctx, dsn, name, history, before, false)
+		res, err := read(ctx, dsn, name, history, before, false, team)
 		if err != nil {
 			return nil, fmt.Errorf("database %s: %w", name, err)
 		}
@@ -176,7 +205,7 @@ func load(ctx context.Context, out io.Writer, dsn string, names []string, histor
 	return &site.Data{Schema: schema, Stats: sizes}, nil
 }
 
-func read(ctx context.Context, dsn, database string, history bool, before *model.Schema, alone bool) (*introspect.Result, error) {
+func read(ctx context.Context, dsn, database string, history bool, before *model.Schema, alone bool, team notes.Notes) (*introspect.Result, error) {
 	res, err := introspect.Read(ctx, dsn, introspect.Options{Database: database, QueryHistory: history})
 	if err != nil {
 		return nil, err
@@ -200,20 +229,24 @@ func read(ctx context.Context, dsn, database string, history bool, before *model
 		r := &s.Relations[i]
 		r.OneToOne = byID[r.From].UniqueOn(r.FromColumns...)
 	}
+	// Before the areas, which are worked out from the links.
+	prefix := ""
+	if !alone {
+		prefix = s.Database + "/"
+	}
+	team.Apply(s, prefix)
 	areas.Assign(s, several.Areas(before, s.Database, alone))
 	s.Findings = findings.Of(s)
 	return res, nil
 }
 
 func summary(out io.Writer, s *model.Schema) {
-	declared, found := 0, 0
+	links := map[model.Certainty]int{}
 	for _, r := range s.Relations {
-		if r.Certainty == model.Declared {
-			declared++
-		} else {
-			found++
-		}
+		links[r.Certainty]++
 	}
+	declared, confirmed := links[model.Declared], links[model.Confirmed]
+	found := len(s.Relations) - declared - confirmed
 	views := 0
 	for i := range s.Tables {
 		if s.Tables[i].IsView() {
@@ -224,8 +257,12 @@ func summary(out io.Writer, s *model.Schema) {
 	if n := len(s.Databases); n > 0 {
 		name = count(n, "database")
 	}
-	fmt.Fprintf(out, "%s: %s and %s in %s, %s, %s found.\n", name, count(len(s.Tables)-views, "table"),
-		count(views, "view"), count(len(s.Areas), "area"), count(declared, "foreign key"), count(found, "more relation"))
+	team := ""
+	if confirmed > 0 {
+		team = ", " + count(confirmed, "relation") + " your team confirmed"
+	}
+	fmt.Fprintf(out, "%s: %s and %s in %s, %s%s, %s found.\n", name, count(len(s.Tables)-views, "table"),
+		count(views, "view"), count(len(s.Areas), "area"), count(declared, "foreign key"), team, count(found, "more relation"))
 }
 
 func count(n int, one string) string {

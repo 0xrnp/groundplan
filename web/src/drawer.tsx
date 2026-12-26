@@ -2,8 +2,9 @@ import { Check, ChevronRight, ChevronUp, Copy, KeyRound, Route, Waypoints, X } f
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Edits } from "./changed";
 import { areaColor } from "./color";
+import { Answer } from "./answer";
 import { canCopy, useCopy } from "./copy";
-import { byteSize, counted, dayOf, label, type Plan, plural, pointsAnywhere, type Relation, rowCount, shortType, type Table } from "./data";
+import { byteSize, counted, dayOf, label, type Plan, plural, pointsAnywhere, type Relation, rowCount, shortType, type Table, isGuess, whyOf, briefWhy } from "./data";
 import { About, keyOf, Outside } from "./look";
 import { Name } from "./name";
 import { askForPath } from "./pathask";
@@ -160,15 +161,15 @@ export function Drawer({
 /** Links to and from other databases: one line per reason, since the same column often recurs. */
 function Across({ relations, plan, side }: { relations: Relation[]; plan: Plan; side: "from" | "to" }) {
   if (relations.length === 0) return null;
-  const why = (r: Relation) => `${r.certainty === "likely" ? "Likely" : "Possible"}: ${r.evidence?.join("; ")}.`;
-  return (
+    return (
     <div className="across">
       <h3>{side === "from" ? "From other databases" : "In another database"}, where Postgres cannot check it</h3>
       <ul>
-        {[...Map.groupBy(relations, why)].map(([reason, same]) => (
+        {[...Map.groupBy(relations, briefWhy)].map(([reason, same]) => (
           <li key={reason} {...pointsAt({ table: same[0]?.[side === "from" ? "to" : "from"] ?? "", links: same.map((r) => `${linkName(r.fromColumns)}>${r.to}`) })}>
-            <Chips ids={same.map((r) => r[side])} plan={plan} guess />
-            <p className="why">{reason}</p>
+            <Chips ids={same.map((r) => r[side])} plan={plan} guess={same.some(isGuess)} />
+            <p className={same.some(isGuess) ? "why" : "why sure"}>{reason}</p>
+            <Answer guesses={same.filter(isGuess)} />
           </li>
         ))}
       </ul>
@@ -238,7 +239,7 @@ function Columns({ table, plan, byColumn, wanted: found }: { table: Table; plan:
                   <code title={c.default ? `${c.type}, starts as ${c.default}` : c.type}>{shortType(c.type)}</code>
                 </span>
               </div>
-              {to && <Chip table={to} plan={plan} guess={r.certainty !== "declared"} />}
+              {to && <Chip table={to} plan={plan} guess={isGuess(r)} />}
               {c.comment && <p>{c.comment}</p>}
               {c.enum && enums.has(c.enum) && <p>One of {enums.get(c.enum)?.join(", ")}</p>}
             </li>
@@ -333,13 +334,10 @@ function Links({ relations, plan, side }: { relations: Relation[]; plan: Plan; s
         return (
           other && (
             <li key={key} {...pointsAt({ table: r.from, links: same.map((s) => `${linkName(s.fromColumns)}>${s.to}`) })}>
-              <Chip table={other} plan={plan} guess={r.certainty !== "declared"} />
+              <Chip table={other} plan={plan} guess={isGuess(r)} />
               <span>through {same.map((s) => s.fromColumns.join(" + ")).join(", ")}</span>
-              {r.certainty !== "declared" && (
-                <p className="why">
-                  {r.certainty === "likely" ? "Likely" : "Possible"}, no foreign key: {r.evidence?.join("; ")}.
-                </p>
-              )}
+              {r.certainty !== "declared" && <p className={isGuess(r) ? "why" : "why sure"}>{whyOf(r)}</p>}
+              <Answer guesses={same.filter(isGuess)} />
               {r.certainty === "declared" && r.onDelete !== blocked && (
                 <p>
                   Deleting the {plan.table.get(r.to)?.name} row {r.onDelete}.

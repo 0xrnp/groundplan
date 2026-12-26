@@ -40,6 +40,7 @@ function AreaList({ plan }: { plan: Plan }) {
           <a className={`tile ${areaColor(plan, a.id)}`} href={areaHref(a.id)}>
             <strong>{a.name}</strong>
             <small>{counted(plan, a.tables)}</small>
+            {a.note && <span className="note">{a.note}</span>}
             <span>
               {a.tables
                 .slice(0, 3)

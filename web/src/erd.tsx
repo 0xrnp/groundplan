@@ -2,7 +2,7 @@ import { Database, Eye, KeyRound, Link2, RotateCcw, Table2 } from "lucide-react"
 import { type CSSProperties, memo, type MouseEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Canvas } from "./canvas";
 import { areaColor } from "./color";
-import { isView, label, type Plan, plural, type Relation } from "./data";
+import { isView, label, type Plan, plural, type Relation, isGuess, whyOf } from "./data";
 import { type Card, type Detail, type Drawing, draw, endMarks, follow, type Line, type Point } from "./layout";
 import { areaHref, mapHref, tableHref } from "./route";
 import { linkName, pointsAt, setSpot, type Spot, useSpot } from "./spot";
@@ -28,7 +28,7 @@ function explain(plan: Plan, from: string, to: string, r: Relation | undefined):
   };
   if (!r) return [`${name(from)} reads ${name(to)}`];
   const text = `${name(from)}.${r.fromColumns.join(" + ")} points to ${name(to)}.${r.toColumns.join(" + ")}`;
-  return r.certainty === "declared" ? [text] : [text, `${r.certainty === "likely" ? "Likely" : "Possible"}, no foreign key: ${r.evidence?.join("; ")}`];
+  return r.certainty === "declared" ? [text] : [text, whyOf(r)];
 }
 
 function isAt(l: Line, spot: Spot): boolean {
@@ -73,7 +73,7 @@ export function Erd({
 
   useEffect(() => {
     let stale = false;
-    const memory = `${focus ?? ""} ${steps ? "path" : ""} ${detail} ${key}`;
+    const memory = `${focus ?? ""} ${steps ? "path" : ""} ${detail} ${plan.factsOnly ? "facts" : ""} ${key}`;
     // The room left beside the sidebar and panel, under the title and above the toolbar.
     const room = { w: Math.max(320, innerWidth - (focus || steps ? 712 : 320)), h: Math.max(240, innerHeight - 176) };
     draw(key.split("\n"), plan, detail, room, { focus, inside: focus ? undefined : area, steps }).then(
@@ -210,7 +210,7 @@ export function Erd({
             const { from, to, relation: r } = l;
             const at = spot ?? (main ? { table: main } : null);
             const on = at ? isAt(l, at) : steps !== undefined;
-            const type = !r ? "reads" : r.certainty === "declared" ? "" : "guess";
+            const type = !r ? "reads" : isGuess(r) ? "guess" : "";
             return (
               <g
                 key={`${from}.${r?.fromColumns.join()}>${to}`}
@@ -268,12 +268,12 @@ function Legend({ drawing }: { drawing: Drawing }) {
   const has = (test: (l: Line) => boolean) => drawing.lines.some(test);
   return (
     <p className="legend">
-      {has((l) => l.relation?.certainty === "declared") && (
+      {has((l) => l.relation !== undefined && !isGuess(l.relation)) && (
         <span>
-          <i /> foreign key
+          <i /> {has((l) => l.relation?.certainty === "confirmed") ? "foreign key, or confirmed by your team" : "foreign key"}
         </span>
       )}
-      {has((l) => l.relation !== undefined && l.relation.certainty !== "declared") && (
+      {has((l) => l.relation !== undefined && isGuess(l.relation)) && (
         <span>
           <i className="guess" /> found by groundplan
         </span>
@@ -337,7 +337,7 @@ const CardView = memo(function CardView({
               {r.isKey ? <KeyRound className="key" aria-label="Key" /> : r.points ? <Link2 aria-label="Link" /> : r.type ? <i /> : <Eye />}
               <span>{r.column}</span>
               {r.away ? (
-                <em className={`${areaColor(plan, r.away.area)} ${r.points && r.points.certainty !== "declared" ? "guess" : ""}`}>{label(r.away)}</em>
+                <em className={`${areaColor(plan, r.away.area)} ${r.points && isGuess(r.points) ? "guess" : ""}`}>{label(r.away)}</em>
               ) : (
                 <code>{r.type}</code>
               )}

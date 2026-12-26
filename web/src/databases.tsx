@@ -3,7 +3,7 @@ import { Database } from "lucide-react";
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, type CanvasHandle } from "./canvas";
 import { areaColor } from "./color";
-import { type Area, type Bridge, counted, databaseGroup, type Plan, plural } from "./data";
+import { type Area, type Bridge, counted, databaseGroup, type Plan, plural, isGuess } from "./data";
 import { layOut, type Point, softPath, way } from "./layout";
 import { textWidth } from "./measure";
 import { useNarrow } from "./overview";
@@ -233,7 +233,16 @@ function DatabaseMap({ plan, inner, chosen, cameFrom }: Props) {
         <p className="legend">
           {plan.bridges.length > 0 && (
             <span>
-              <i className="guess" /> found by groundplan. {laid.direction === "DOWN" ? "Below" : "To the right of"} a database is what it relies on
+              {plan.bridges.some((b) => b.links.some(isGuess)) ? (
+                <>
+                  <i className="guess" /> found by groundplan.
+                </>
+              ) : (
+                <>
+                  <i /> confirmed by your team.
+                </>
+              )}{" "}
+              {laid.direction === "DOWN" ? "Below" : "To the right of"} a database is what it relies on
             </span>
           )}
         </p>
@@ -241,7 +250,7 @@ function DatabaseMap({ plan, inner, chosen, cameFrom }: Props) {
     >
       <svg className="links" width={laid.w} height={laid.h} aria-hidden="true">
         {laid.lines.map(({ bridge, path, end, toward }) => (
-          <g key={keyOf(bridge)} className={`link guess bridge ${state(lit(bridge))}`}>
+          <g key={keyOf(bridge)} className={`link ${bridge.links.some(isGuess) ? "guess" : ""} bridge ${state(lit(bridge))}`}>
             <path d={path} />
             <path className="end" d={arrow(end, toward)} />
           </g>

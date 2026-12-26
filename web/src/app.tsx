@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { Changed } from "./changed";
 import { BetweenPanel } from "./between";
 import { areaColor } from "./color";
-import { type Area, type Bridge, counted, type Grouping, label, loadPlans, naturalGrouping, type Plan, type Plans, plural, type Table, within } from "./data";
+import { type Area, type Bridge, counted, type Grouping, type Groupings, isGuess, label, loadPlans, naturalGrouping, type Plan, type Plans, plural, type Table, within } from "./data";
 import { Databases } from "./databases";
 import { Drawer } from "./drawer";
 import { Erd } from "./erd";
@@ -58,7 +58,7 @@ export function App() {
 const groupingKey = "groundplan-group";
 
 /** How this database was last shown, or else what suits it. */
-function firstGrouping(plans: Plans): Grouping {
+function firstGrouping(plans: Groupings): Grouping {
   if (plans.area.schemas < 2) return "area"; // Nothing to switch between, whatever another database here had saved.
   try {
     const saved = localStorage.getItem(`${groupingKey} ${plans.area.database}`);
@@ -69,7 +69,7 @@ function firstGrouping(plans: Plans): Grouping {
   return naturalGrouping(plans);
 }
 
-function useGrouping(plans: Plans, route: Route): [Grouping, (by: Grouping) => void] {
+function useGrouping(plans: Groupings, route: Route): [Grouping, (by: Grouping) => void] {
   const { database } = plans.area;
   const [chosen, setChosen] = useState<Record<string, Grouping>>({});
   const first = useMemo(() => firstGrouping(plans), [plans]);
@@ -111,12 +111,36 @@ function databaseOf(route: Route, { area, schema, databases }: Plans): string | 
   return undefined;
 }
 
-function Site({ plans: all }: { plans: Plans }) {
+const factsKey = "groundplan-facts";
+
+/** Whether guesses are hidden, remembered for each database. */
+function useFactsOnly(database: string): [boolean, (only: boolean) => void] {
+  const [only, setOnly] = useState(() => {
+    try {
+      return localStorage.getItem(`${factsKey} ${database}`) === "yes";
+    } catch {
+      return false; // Storage is blocked; show everything.
+    }
+  });
+  const choose = (next: boolean) => {
+    setOnly(next);
+    try {
+      localStorage.setItem(`${factsKey} ${database}`, next ? "yes" : "no");
+    } catch {
+      // It still changes for this visit.
+    }
+  };
+  return [only, choose];
+}
+
+function Site({ plans: loaded }: { plans: Plans }) {
   const route = useRoute();
+  const [factsOnly, setFactsOnly] = useFactsOnly(loaded.area.database);
+  const all = (factsOnly && loaded.facts) || loaded;
   const everything = all.databases; // Only on a map of several.
   const database = databaseOf(route, all);
   const only = useMemo(() => {
-    const seen = new Map<string, Plans>();
+    const seen = new Map<string, Groupings>();
     return (name: string) => {
       const plans = seen.get(name) ?? { area: within(all.area, name), schema: within(all.schema, name) };
       seen.set(name, plans);
@@ -197,7 +221,7 @@ function Site({ plans: all }: { plans: Plans }) {
       <button type="button" className="menu icon" aria-expanded={menu} aria-controls="sidebar" aria-label="Tables" onClick={() => setMenu(!menu)}>
         <PanelLeft />
       </button>
-      <Sidebar plan={plan} everything={everything} route={route} area={area} regroup={regroup} />
+      <Sidebar plan={plan} everything={everything} route={route} area={area} regroup={regroup} guesses={loaded.guesses} factsOnly={factsOnly} setFactsOnly={setFactsOnly} />
       {/* One stage for all tables, so moving from table to table glides instead of starting over. */}
       <main className="stage" key={route.at === "area" ? `area ${route.id}` : plan.unit === "database" && (route.at === "plan" || route.at === "between") ? "databases" : `${route.at === "plan" ? "plan" : route.at} ${everything ? (database ?? "") : ""} ${everything && database === undefined ? "" : by}`}>
         <Stage
@@ -267,7 +291,7 @@ function Stage({
           </h1>
           <p>
             {counted(plan, plan.tables.map((t) => t.id))}
-            {links > 0 ? `, and ${plural(links, "link")} between databases that no foreign key can declare` : ". groundplan found no links between them"}
+            {links > 0 ? `, and ${plural(links, "link")} between databases that no foreign key can declare` : plan.factsOnly ? ". Guessed links are hidden" : ". groundplan found no links between them"}
           </p>
         </header>
         <Databases plan={plan} inner={inner} chosen={route.at === "between" ? route : undefined} cameFrom={cameFrom} />
@@ -277,7 +301,8 @@ function Stage({
   if ((route.at === "plan" || (route.at === "database" && route.id === plan.within)) && plan.unit !== "database") {
     const links = plan.relations.filter((r) => plan.table.get(r.from)?.database === plan.within);
     const declared = links.filter((r) => r.certainty === "declared").length;
-    const found = links.length - declared;
+    const confirmed = links.filter((r) => r.certainty === "confirmed").length;
+    const found = links.length - declared - confirmed;
     return (
       <>
         <header className="title">
@@ -288,6 +313,7 @@ function Stage({
           </Trail>
           <p className="chips">
             {counted(plan, plan.tables.map((t) => t.id))} in {plural(plan.areas.length, plan.unit)}, with {plural(declared, "foreign key")}
+            {confirmed > 0 && `, ${plural(confirmed, "link")} your team confirmed`}
             {found > 0 && ` and ${plural(found, "more link")} found by groundplan`}
             <Around plan={plan} />
           </p>
@@ -299,7 +325,7 @@ function Stage({
   return (
     <div className="message">
       <h1>{route.at === "between" ? `Nothing links ${route.from} to ${route.to}` : `Nothing here is called ${"id" in route ? route.id : "database" in route ? route.database : ""}`}</h1>
-      <p>It may have been renamed or dropped since this link was made.</p>
+      <p>{plan.factsOnly && route.at === "between" ? "Guessed links are hidden. Untick Facts only to see them." : "It may have been renamed or dropped since this link was made."}</p>
       <a href="#/">See the whole map</a>
     </div>
   );
@@ -333,11 +359,11 @@ function Around({ plan }: { plan: Plan }) {
   const chips = (bridges: Bridge[], end: "from" | "to") => (
     <>
       {bridges.slice(0, mostAround).map((b) => (
-        <a key={b[end]} className="chip hue-none guess" href={betweenHref(b.from, b.to)} title={plural(b.links.length, "link")}>
+        <a key={b[end]} className={`chip hue-none ${b.links.some(isGuess) ? "guess" : ""}`} href={betweenHref(b.from, b.to)} title={plural(b.links.length, "link")}>
           {b[end]}
         </a>
       ))}
-      {bridges.length > mostAround && <a className="chip hue-none guess" href={mapHref()}>{bridges.length - mostAround} more</a>}
+      {bridges.length > mostAround && <a className="chip hue-none" href={mapHref()}>{bridges.length - mostAround} more</a>}
     </>
   );
   return (
@@ -396,6 +422,7 @@ function AreaStage({ area, plan, picked }: { area: Area; plan: Plan; picked?: Ta
             </a>
           ))}
         </p>
+        {area.note && <p className="note">{area.note}</p>}
       </header>
       <Erd ids={ids} plan={plan} area={area.id} picked={picked?.id} name={area.name} />
     </>
@@ -453,7 +480,11 @@ function NoPath({ route, plan }: { route: Extract<Route, { at: "path" }>; plan: 
   return (
     <div className="message">
       <h1>{from === to ? "Choose two different tables" : `Nothing links ${label(from)} to ${label(to)}`}</h1>
-      <p>A path follows foreign keys and the links groundplan found. Tables that only meet in the application's code do not show one.</p>
+      <p>
+        {plan.factsOnly
+          ? "Guessed links are hidden, so there may be a path through one. Untick Facts only to see."
+          : "A path follows foreign keys and the links groundplan found. Tables that only meet in the application's code do not show one."}
+      </p>
       <button type="button" onClick={() => askForPath(from, plan)}>
         Go to another table
       </button>
@@ -492,7 +523,9 @@ function Neighbours({ table, plan, showUsers }: { table: Table; plan: Plan; show
         </Trail>
         <p>
           {order.length === 0
-            ? "Nothing is linked to this table"
+            ? plan.factsOnly
+              ? "No foreign key or confirmed link here. Guesses are hidden"
+              : "Nothing is linked to this table"
             : left > 0
               ? `Showing ${shown.length} of ${order.length} linked tables`
               : plural(order.length, "linked table")}

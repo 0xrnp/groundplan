@@ -37,6 +37,9 @@ what last week's migrations did.
 another one covers, the largest tables first. It stays quiet when it cannot tell, and some of what it lists
 may be on purpose.
 
+**What your team knows.** Without a foreign key, a link is a guess. Someone who knows the database can say
+whether it is right or wrong, and a switch shows [facts only](#what-your-team-knows).
+
 **Several databases together.** When each service has a database of its own on one server, see them on one
 map: what is in each, and which columns point to rows in another. Postgres cannot declare or check those.
 
@@ -79,6 +82,31 @@ groundplan open --databases shop,billing,support postgres://user:password@localh
 
 `build` takes `--databases` too.
 
+## What your team knows
+
+A link without a foreign key is groundplan's guess, drawn dashed with its reason. Put a `groundplan.json`
+where you run groundplan, and commit it:
+
+```json
+{
+  "links": [
+    {"from":"public.refunds","column":"order_id","to":"public.orders","toColumn":"id","right":true},
+    {"from":"public.refunds","column":"customer_id","to":"public.customers","toColumn":"id","right":false}
+  ],
+  "areas": {"Orders": "Ask the shop team."}
+}
+```
+
+Each guess on a table's page has buttons that copy its line, ready to paste into `links`. A right link is
+drawn as confirmed by your team, and a wrong one is not drawn. You can also write a right link that
+groundplan did not find. A foreign key always wins over the file.
+
+`areas` puts a short note on an area, by its name. Notes show where tables are grouped by area, not by schema. With several databases, write `shop/Orders`, and table
+names start the same way, as in `shop/public.orders`.
+
+`--notes` reads another file. groundplan says so when a line no longer fits the database, for example after
+a column is renamed.
+
 ## Share it with a team
 
 ```sh
@@ -89,7 +117,7 @@ This writes a small website. Commit the folder, or host it on anything that serv
 
 Host it where only the right people can open it, and note that GitHub Pages is usually public, even for a
 private repository. The files hold the names of your tables and columns, comments, defaults, enum values,
-the SQL of views, checks, indexes and triggers, and row counts and sizes. They hold no rows. The arguments
+the SQL of views, checks, indexes and triggers, and row counts and sizes. They hold no rows. The notes you write in `groundplan.json` about areas are copied into them. The arguments
 of triggers are left out, because webhooks keep keys there, but a secret written into a view or a default
 would be copied.
 

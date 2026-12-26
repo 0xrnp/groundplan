@@ -316,7 +316,7 @@ func build(s *model.Schema) *graph {
 	}
 	pointedBy := incoming(s)
 	// A possible relation is too much of a guess to decide where a table belongs.
-	weight := map[model.Certainty]float64{model.Declared: 1, model.Likely: 0.7}
+	weight := map[model.Certainty]float64{model.Declared: 1, model.Confirmed: 1, model.Likely: 0.7}
 	for _, r := range s.Relations {
 		// Everything points to users, so that says little about what belongs together.
 		if weight[r.Certainty] == 0 {
