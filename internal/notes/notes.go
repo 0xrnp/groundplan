@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/0xrnp/groundplan/internal/model"
 )
@@ -18,6 +20,8 @@ import (
 type Notes struct {
 	Links []Link            `json:"links"`
 	Areas map[string]string `json:"areas"` // What to say about an area, by its name or ID.
+	// Guesses is false for a team that wants none on its map. Left out, there are some.
+	Guesses *bool `json:"guesses"`
 }
 
 // Link is an answer about one column: whether it points to the other one.
@@ -40,6 +44,9 @@ func Read(file []byte) (Notes, error) {
 	if _, err := d.Token(); err != io.EOF {
 		return Notes{}, errors.New("there is more after the closing brace")
 	}
+	if name := repeated(json.NewDecoder(bytes.NewReader(file)), false); name != "" {
+		return Notes{}, fmt.Errorf("%q is there twice in the same place; put the two together", name)
+	}
 	answered := map[[4]string]bool{}
 	target := map[[2]string]bool{} // Columns that a line already says are right.
 	for i, l := range n.Links {
@@ -60,6 +67,90 @@ func Read(file []byte) (Notes, error) {
 		answered[k] = *l.Right
 	}
 	return n, nil
+}
+
+// repeated returns a name that one object has twice, as a merge in Git can leave behind. Only the last
+// would count, and the next answer saved would take the other out of the file. d has valid JSON.
+func repeated(d *json.Decoder, exact bool) string {
+	t, _ := d.Token() //nolint:errcheck // It was read once already.
+	if t != json.Delim('{') && t != json.Delim('[') {
+		return ""
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		areas := false
+		if t == json.Delim('{') {
+			k, _ := d.Token() //nolint:errcheck
+			name, _ := k.(string)
+			field := name
+			if !exact {
+				field = strings.ToLower(name) // "Links" is read as "links". Areas are names, not fields.
+			}
+			if seen[field] {
+				return name
+			}
+			seen[field], areas = true, field == "areas"
+		}
+		if name := repeated(d, areas); name != "" {
+			return name
+		}
+	}
+	d.Token() //nolint:errcheck // The closing brace.
+	return ""
+}
+
+// Answer puts an answer about one link in the file, in place of an earlier one about it. One with no
+// Right takes the earlier one out. The rest of the file keeps its order, so that a Git diff is one line.
+func (n Notes) Answer(l Link) (Notes, error) {
+	links := slices.DeleteFunc(slices.Clone(n.Links), func(o Link) bool {
+		return o.From == l.From && o.Column == l.Column && o.To == l.To && o.ToColumn == l.ToColumn
+	})
+	if l.Right != nil {
+		// By name, not at the end, where two people's answers would conflict every time.
+		at := slices.IndexFunc(links, func(o Link) bool { return o.key() > l.key() })
+		if at < 0 {
+			at = len(links)
+		}
+		links = slices.Insert(links, at, l)
+	}
+	n.Links = links
+	// Reading it back holds an answer from the page to the same rules as one written by hand.
+	return Read(n.File())
+}
+
+func (l Link) key() string { return strings.Join([]string{l.From, l.Column, l.To, l.ToColumn}, "\n") }
+
+// File writes the notes with one link on each line.
+func (n Notes) File() []byte {
+	var parts []string
+	if n.Guesses != nil {
+		parts = append(parts, `  "guesses": `+line(*n.Guesses))
+	}
+	if len(n.Links) == 0 {
+		parts = append(parts, `  "links": []`)
+	} else {
+		rows := make([]string, len(n.Links))
+		for i, l := range n.Links {
+			rows[i] = "    " + line(l)
+		}
+		parts = append(parts, "  \"links\": [\n"+strings.Join(rows, ",\n")+"\n  ]")
+	}
+	if len(n.Areas) > 0 {
+		var rows []string
+		for _, name := range slices.Sorted(maps.Keys(n.Areas)) {
+			rows = append(rows, "    "+line(name)+": "+line(n.Areas[name]))
+		}
+		parts = append(parts, "  \"areas\": {\n"+strings.Join(rows, ",\n")+"\n  }")
+	}
+	return []byte("{\n" + strings.Join(parts, ",\n") + "\n}\n")
+}
+
+func line(v any) string {
+	var b strings.Builder
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	e.Encode(v) //nolint:errcheck // Text and booleans always encode.
+	return strings.TrimSpace(b.String())
 }
 
 // Apply marks the links of s that were confirmed, adds those groundplan did not find, and takes out the
@@ -134,6 +225,7 @@ func (n Notes) Finish(s *model.Schema) []string {
 	used := map[string]bool{}
 	for i := range s.Areas {
 		a := &s.Areas[i]
+		a.Note = "" // An area kept from an earlier map brings its old one along.
 		// On a map of several databases, areas are written as database/name.
 		name := a.Name
 		if a.Database != "" {

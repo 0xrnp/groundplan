@@ -369,10 +369,15 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
 .across { margin-top: 10px; }
 .across > div + div { margin-top: 12px; }
 .answer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; color: var(--quiet); }
-.answer span { flex-basis: 100%; }
+.answer span { flex-basis: 100%; margin-left: 0 !important; }
 .answer button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 2px 9px; border: 1px solid var(--edge); border-radius: 7px; }
 .answer button:hover { color: var(--ink); }
 .answer svg { width: 13px; height: 13px; }
+.notice { position: fixed; z-index: 7; left: 50%; bottom: 76px; translate: -50% 0; display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100vw - 24px); padding: 8px 8px 8px 16px; border: 1px solid var(--edge-strong); border-radius: 12px; background: var(--raised); box-shadow: var(--float); }
+.notice[hidden] { display: none; }
+.notice p { overflow-wrap: anywhere; }
+.notice strong { font-weight: 500; }
+.notice button:not(.icon) { padding: 4px 8px; font-weight: 500; color: var(--accent); }
 .why.sure { color: var(--quiet) !important; }
 .title p.note, .tile .note { color: var(--ink); white-space: pre-line; }
 /* A table of another database, seen from inside one. */
@@ -480,6 +485,7 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
 .late { animation: enter 0.2s 0.3s both; }
 
 @container (max-width: 780px) { .legend { display: none; } }
+@container (max-width: 380px) { .toolbar output { display: none; } }
 @media (max-width: 1360px) { .app { grid-template-columns: 236px minmax(0, 1fr); } .app.with-drawer { grid-template-columns: 236px minmax(0, 1fr) 356px; } }
 @media (max-width: 1100px) { .app.with-drawer { grid-template-columns: 220px minmax(0, 1fr) 340px; } }
 @media (max-width: 860px) {
@@ -503,6 +509,7 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
   .unfold svg { transition: transform 0.15s; }
   .open .unfold svg { transform: rotate(180deg); }
   .toolbar { bottom: 12px; }
+  .notice { top: 84px; bottom: auto; } /* Clear of the panel, which comes up from below. */
 }
 @media (max-width: 480px) { .toolbar button { padding: 0 6px; } .toolbar output { display: none; } }
 @media (prefers-reduced-motion: reduce) { .link .pulse { display: none; } * { transition: none !important; animation-duration: 0s !important; animation-delay: 0s !important; } }

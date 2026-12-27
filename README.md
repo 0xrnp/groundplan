@@ -38,7 +38,7 @@ another one covers, the largest tables first. It stays quiet when it cannot tell
 may be on purpose.
 
 **What your team knows.** Without a foreign key, a link is a guess. Someone who knows the database can say
-whether it is right or wrong, and a switch shows [facts only](#what-your-team-knows).
+whether it is right or wrong with one click, and you can [turn guesses off](#what-your-team-knows).
 
 **Several databases together.** When each service has a database of its own on one server, see them on one
 map: what is in each, and which columns point to rows in another. Postgres cannot declare or check those.
@@ -84,25 +84,35 @@ groundplan open --databases shop,billing,support postgres://user:password@localh
 
 ## What your team knows
 
-A link without a foreign key is groundplan's guess, drawn dashed with its reason. Put a `groundplan.json`
-where you run groundplan, and commit it:
+A link without a foreign key is groundplan's guess, drawn dashed with its reason. If you know the database,
+open the table and press **Right** or **Wrong**. A right link is drawn as confirmed by your team, and a wrong
+one goes away.
+
+The answers are saved in `groundplan.json`, in the folder where you ran `groundplan open`. Commit it, and
+everyone who runs groundplan there gets the same map. A map made with `build` cannot save, so its buttons
+copy the line to add instead.
+
+You can also edit the file by hand:
 
 ```json
 {
+  "guesses": true,
   "links": [
-    {"from":"public.refunds","column":"order_id","to":"public.orders","toColumn":"id","right":true},
-    {"from":"public.refunds","column":"customer_id","to":"public.customers","toColumn":"id","right":false}
+    {"from":"public.refunds","column":"customer_id","to":"public.customers","toColumn":"id","right":false},
+    {"from":"public.refunds","column":"order_id","to":"public.orders","toColumn":"id","right":true}
   ],
-  "areas": {"Orders": "Ask the shop team."}
+  "areas": {
+    "Orders": "Ask the shop team."
+  }
 }
 ```
 
-Each guess on a table's page has buttons that copy its line, ready to paste into `links`. A right link is
-drawn as confirmed by your team, and a wrong one is not drawn. You can also write a right link that
-groundplan did not find. A foreign key always wins over the file.
+- `links` can hold a right link that groundplan did not find. A foreign key always wins over the file.
+- `areas` puts a short note on an area, by its name. Notes show where tables are grouped by area, not by schema.
+- With several databases, names start with the database, as in `shop/public.orders` and `shop/Orders`.
 
-`areas` puts a short note on an area, by its name. Notes show where tables are grouped by area, not by schema. With several databases, write `shop/Orders`, and table
-names start the same way, as in `shop/public.orders`.
+**No guesses at all.** Set `"guesses": false` in the file to turn them off for the whole team, or use
+`--no-guesses` for one run. To hide them only for yourself, tick **Facts only** on the page.
 
 `--notes` reads another file. groundplan says so when a line no longer fits the database, for example after
 a column is renamed.
@@ -229,7 +239,7 @@ Two settings make `make test` compare with real databases:
 
 ## Not here yet
 
-AI explanations with your own key, notes, a comment on pull requests that says what a migration changes, and
+AI explanations with your own key, a comment on pull requests that says what a migration changes, and
 databases other than Postgres.
 
 ## Licence

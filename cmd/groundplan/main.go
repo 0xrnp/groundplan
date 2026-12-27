@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -71,6 +73,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	databases := fs.String("databases", "", "put several databases of this server on one map, as in orders,billing")
 	history := fs.Bool("query-history", false, "also find relations in the queries pg_stat_statements has seen")
 	notesFile := fs.String("notes", defaultNotes, "your team's file of right and wrong links and notes on areas")
+	noGuesses := fs.Bool("no-guesses", false, "show only links that a foreign key or your team declares")
 	dir, port, quiet, regroup := new(string), new(int), new(bool), new(bool)
 	if cmd == "build" {
 		dir = fs.String("o", "groundplan-site", "folder to write the website to")
@@ -124,11 +127,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	data, err := load(ctx, out, dsn, names, *history, keep, team)
+	guessing := func(team notes.Notes) bool { return !*noGuesses && (team.Guesses == nil || *team.Guesses) }
+	found, err := load(ctx, out, dsn, names, *history)
 	if err != nil {
 		return err
 	}
-	for _, stale := range team.Finish(data.Schema) {
+	data, stale := arrange(found, keep, team, guessing(team))
+	for _, stale := range stale {
 		fmt.Fprintf(os.Stderr, "groundplan: in %s, %s\n", *notesFile, stale)
 	}
 	summary(out, data.Schema)
@@ -146,7 +151,22 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		fmt.Fprintf(out, "Wrote the website to %s. Host that folder anywhere, or commit it.\n", *dir)
 		return nil
 	}
-	return serve(ctx, out, *data, *port, !*quiet)
+	data.Schema.CanSave = true
+	save := func(answer []byte) (site.Data, error) {
+		// Read again, since someone may have changed it since the last answer.
+		team, err := readNotes(*notesFile, false)
+		if err != nil {
+			return site.Data{}, err
+		}
+		if team, err = saveAnswer(*notesFile, team, answer); err != nil {
+			return site.Data{}, err
+		}
+		// The areas stay as they are, or tables would move about while someone reads the map.
+		data, _ = arrange(found, data.Schema, team, guessing(team))
+		data.Schema.CanSave = true
+		return *data, nil
+	}
+	return serve(ctx, out, *data, save, *port, !*quiet)
 }
 
 const defaultNotes = "groundplan.json"
@@ -167,6 +187,25 @@ func readNotes(file string, asked bool) (notes.Notes, error) {
 	return n, nil
 }
 
+// saveAnswer writes one answer from the page to the team's file.
+func saveAnswer(file string, team notes.Notes, answer []byte) (notes.Notes, error) {
+	var l notes.Link
+	if err := json.Unmarshal(answer, &l); err != nil {
+		return team, fmt.Errorf("the answer could not be read: %w", err)
+	}
+	team, err := team.Answer(l)
+	if err != nil {
+		return team, err
+	}
+	if real, err := filepath.EvalSymlinks(file); err == nil {
+		file = real // Or the new file would take the link's place.
+	}
+	if err := site.Replace(file, team.File()); err != nil {
+		return team, fmt.Errorf("write the notes: %w", err)
+	}
+	return team, nil
+}
+
 // split reads a list such as "orders, billing", without repeats.
 func split(list string) []string {
 	var out []string
@@ -180,64 +219,74 @@ func split(list string) []string {
 
 // load reads the named databases, or the one the connection string names. If one of several cannot be
 // read there is no map, since half of one would look like a whole one.
-func load(ctx context.Context, out io.Writer, dsn string, names []string, history bool, before *model.Schema, team notes.Notes) (*site.Data, error) {
+func load(ctx context.Context, out io.Writer, dsn string, names []string, history bool) ([]*introspect.Result, error) {
 	if len(names) < 2 {
 		name := strings.Join(names, "")
-		res, err := read(ctx, dsn, name, history, before, true, team)
+		res, err := read(ctx, dsn, name, history)
 		if err != nil {
 			return nil, err
 		}
 		if n := len(res.Others); n > 0 && name == "" {
 			fmt.Fprintf(out, "This server has %s. To see several on one map: --databases %s,%s\n", count(n, "other database"), res.Schema.Database, res.Others[0])
 		}
-		return &site.Data{Schema: &res.Schema, Stats: &res.Stats}, nil
+		return []*introspect.Result{res}, nil
 	}
-	var schemas []*model.Schema
-	var stats []*model.Stats
+	var all []*introspect.Result
 	for _, name := range names {
-		res, err := read(ctx, dsn, name, history, before, false, team)
+		res, err := read(ctx, dsn, name, history)
 		if err != nil {
 			return nil, fmt.Errorf("database %s: %w", name, err)
 		}
-		schemas, stats = append(schemas, &res.Schema), append(stats, &res.Stats)
+		all = append(all, res)
 	}
-	schema, sizes := several.Join(schemas, stats)
-	return &site.Data{Schema: schema, Stats: sizes}, nil
+	return all, nil
 }
 
-func read(ctx context.Context, dsn, database string, history bool, before *model.Schema, alone bool, team notes.Notes) (*introspect.Result, error) {
+func read(ctx context.Context, dsn, database string, history bool) (*introspect.Result, error) {
 	res, err := introspect.Read(ctx, dsn, introspect.Options{Database: database, QueryHistory: history})
-	if err != nil {
-		return nil, err
-	}
-	if res.OwnQueriesOnly {
+	if err == nil && res.OwnQueriesOnly {
 		fmt.Fprintln(os.Stderr, "groundplan: only this user's own queries could be read; the pg_read_all_stats role shows the rest")
 	}
-	s := &res.Schema
-	s.Relations = append(s.Relations, infer.Relations(s, res.Queries)...)
-	if s.Relations == nil {
-		s.Relations = []model.Relation{}
+	return res, err
+}
+
+// arrange makes the map of what was read, with the team's answers, and says what in their file no longer
+// fits. It leaves the readings as they are, so that it can run again after an answer.
+func arrange(read []*introspect.Result, before *model.Schema, team notes.Notes, guess bool) (*site.Data, []string) {
+	alone := len(read) == 1
+	var schemas []*model.Schema
+	var stats []*model.Stats
+	for _, res := range read {
+		s := res.Schema
+		s.Tables = append([]model.Table{}, s.Tables...)
+		s.Relations = append([]model.Relation{}, s.Relations...)
+		if guess {
+			s.Relations = append(s.Relations, infer.Relations(&s, res.Queries)...)
+		}
+		byID := map[string]*model.Table{}
+		for i := range s.Tables {
+			byID[s.Tables[i].ID] = &s.Tables[i]
+		}
+		for i := range s.Relations {
+			r := &s.Relations[i]
+			r.OneToOne = byID[r.From].UniqueOn(r.FromColumns...)
+		}
+		// Before the areas, which are worked out from the links.
+		prefix := ""
+		if !alone {
+			prefix = s.Database + "/"
+		}
+		team.Apply(&s, prefix)
+		areas.Assign(&s, several.Areas(before, s.Database, alone))
+		s.Findings = findings.Of(&s)
+		schemas, stats = append(schemas, &s), append(stats, &res.Stats)
 	}
-	if s.Tables == nil {
-		s.Tables = []model.Table{}
-	}
-	byID := map[string]*model.Table{}
-	for i := range s.Tables {
-		byID[s.Tables[i].ID] = &s.Tables[i]
-	}
-	for i := range s.Relations {
-		r := &s.Relations[i]
-		r.OneToOne = byID[r.From].UniqueOn(r.FromColumns...)
-	}
-	// Before the areas, which are worked out from the links.
-	prefix := ""
+	schema, sizes := schemas[0], stats[0]
 	if !alone {
-		prefix = s.Database + "/"
+		schema, sizes = several.Join(schemas, stats, guess)
 	}
-	team.Apply(s, prefix)
-	areas.Assign(s, several.Areas(before, s.Database, alone))
-	s.Findings = findings.Of(s)
-	return res, nil
+	schema.NoGuesses = !guess
+	return &site.Data{Schema: schema, Stats: sizes}, team.Finish(schema)
 }
 
 func summary(out io.Writer, s *model.Schema) {
@@ -300,8 +349,8 @@ func changed(out io.Writer, edits []model.Edit) {
 	fmt.Fprintf(out, "Since the last build: %d new, %d gone, %d changed (tables, views and enums).\n", added, gone, len(different))
 }
 
-func serve(ctx context.Context, out io.Writer, data site.Data, port int, browser bool) error {
-	h, err := site.Handler(data)
+func serve(ctx context.Context, out io.Writer, data site.Data, save func([]byte) (site.Data, error), port int, browser bool) error {
+	h, err := site.Handler(data, save)
 	if err != nil {
 		return err
 	}

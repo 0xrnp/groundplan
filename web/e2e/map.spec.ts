@@ -3,7 +3,7 @@ import type { Change } from "../src/data";
 import { answered, awkward, empty, fleet, history, large, schemas, server, shop, untidy } from "./databases";
 
 /** Opens a page of a database once its first drawing has settled. */
-type Open = (db: { database: string; rows?: Record<string, number> }, hash?: string, changes?: Change[]) => Promise<void>;
+type Open = (db: { database: string; rows?: Record<string, number>; relations?: object[]; canSave?: boolean; noGuesses?: boolean }, hash?: string, changes?: Change[]) => Promise<void>;
 
 const test = base.extend<{ open: Open; expectErrors: boolean }>({
   expectErrors: [false, { option: true }],
@@ -906,6 +906,45 @@ test.describe("what the team has said", () => {
     await page.locator(".drawer").getByRole("button", { name: "Copy “wrong”" }).first().click();
     const line = await page.evaluate(() => (window as unknown as { copied?: string }).copied ?? "");
     expect(JSON.parse(line), browserName).toMatchObject({ from: "public.refunds", toColumn: "id", right: false });
+  });
+
+  test("a guess is answered with one click, and that can be undone", async ({ page, open }) => {
+    const sent: { column: string; right?: boolean }[] = [];
+    let db = { ...answered, canSave: true };
+    await page.route("**/answer", (r) => {
+      const answer = r.request().postDataJSON();
+      sent.push(answer);
+      const gone = answer.right === false;
+      db = { ...answered, canSave: true, relations: answered.relations.filter((l) => !(gone && l.from === answer.from && l.fromColumns[0] === answer.column)) };
+      return r.fulfill({ status: 204 });
+    });
+    await open(db, "#/table/public.refunds");
+    await page.route("**/data/schema.json", (r) => r.fulfill({ json: db }));
+    const row = page.locator(".drawer .answer");
+    const before = await row.count();
+    await row.first().getByRole("button", { name: "Wrong" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "marked wrong" })).toBeVisible();
+    await expect(row).toHaveCount(before - 1);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(row).toHaveCount(before);
+    await expect(page.locator(".notice")).toBeHidden();
+    expect(sent.map((s) => s.right)).toEqual([false, undefined]);
+    expect(sent[1]?.column).toBe(sent[0]?.column);
+  });
+
+  test("an answer that could not be saved says why", async ({ page, open }) => {
+    await page.route("**/answer", (r) => r.fulfill({ status: 409, body: "mend groundplan.json: it is broken" }));
+    await open({ ...answered, canSave: true }, "#/table/public.refunds");
+    await page.locator(".drawer .answer").first().getByRole("button", { name: "Right" }).click();
+    await expect(page.locator(".notice")).toContainText("Not saved: mend groundplan.json");
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  });
+
+  test("a map made without guesses says so, and has no switch", async ({ page, open }) => {
+    const relations = answered.relations.filter((r) => r.certainty === "declared" || r.certainty === "confirmed");
+    await open({ ...answered, relations, noGuesses: true }, "#/path/public.refunds/public.customers");
+    await expect(page.locator(".message")).toContainText("turned off for this map");
+    await expect(page.locator(".facts-only")).toHaveCount(0);
   });
 
   test("facts only hides the guesses and is remembered", async ({ page, open }) => {

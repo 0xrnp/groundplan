@@ -91,6 +91,8 @@ interface Schema {
   version: number;
   database: string;
   databases?: string[]; // When the map covers several.
+  noGuesses?: boolean; // Guessing was turned off when the map was made.
+  canSave?: boolean; // The page can write answers to the team's file.
   factsOnly?: boolean; // The page's own: guesses are hidden, so an absent link proves nothing.
   areas: Area[];
   startHere: { table: string; reason: string }[];
@@ -172,6 +174,7 @@ export async function loadPlans(): Promise<Plans> {
   }
   schema.findings ??= []; // A folder written before there were any.
   const guesses = schema.relations.filter(isGuess).length;
+  if (schema.noGuesses) schema.factsOnly = true;
   const all = plansOf(schema, stats.tables, changes, guesses);
   return guesses > 0 ? { ...all, facts: plansOf(withoutGuesses(schema), stats.tables, changes, guesses) } : all;
 }

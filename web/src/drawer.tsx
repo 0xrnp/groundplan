@@ -208,7 +208,7 @@ function Columns({ table, plan, byColumn, wanted: found }: { table: Table; plan:
   useEffect(() => {
     setText("");
     row.current?.scrollIntoView({ block: "center" });
-  }, [found, table]);
+  }, [found, table.id]);
   const enums = new Map(plan.enums.map((e) => [e.name, e.values]));
   const wanted = text.trim().toLowerCase().replace(/\s+/g, "_");
   const shown = table.columns.filter((c) => c.name.toLowerCase().includes(wanted) || c.type.includes(wanted));

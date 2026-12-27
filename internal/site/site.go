@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/0xrnp/groundplan/internal/model"
 )
@@ -120,18 +122,22 @@ func Write(dir string, d Data) error {
 	const last = "data/schema.json"
 	for name, b := range files {
 		if name != last {
-			if err := replace(filepath.Join(dir, filepath.FromSlash(name)), b); err != nil {
+			if err := Replace(filepath.Join(dir, filepath.FromSlash(name)), b); err != nil {
 				return err
 			}
 		}
 	}
-	return replace(filepath.Join(dir, filepath.FromSlash(last)), files[last])
+	return Replace(filepath.Join(dir, filepath.FromSlash(last)), files[last])
 }
 
-// replace writes a file whole or not at all.
-func replace(path string, b []byte) error {
+// Replace writes a file whole or not at all, and keeps who may read and write it.
+func Replace(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
+	}
+	mode := fs.FileMode(0o644)
+	if was, err := os.Stat(path); err == nil {
+		mode = was.Mode().Perm()
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".groundplan-*")
 	if err != nil {
@@ -139,14 +145,15 @@ func replace(path string, b []byte) error {
 	}
 	defer os.Remove(f.Name()) //nolint:errcheck // It is gone once renamed.
 	_, err = f.Write(b)
-	if err := errors.Join(err, f.Chmod(0o644), f.Close()); err != nil {
+	if err := errors.Join(err, f.Chmod(mode), f.Close()); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), path)
 }
 
-// Handler serves the site to this computer only.
-func Handler(d Data) (http.Handler, error) {
+// Handler serves the site to this computer only. save records an answer the page sends, as JSON, and
+// returns the map with it.
+func Handler(d Data, save func(answer []byte) (Data, error)) (http.Handler, error) {
 	web, err := app()
 	if err != nil {
 		return nil, err
@@ -155,13 +162,44 @@ func Handler(d Data) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	var mu sync.Mutex // Guards files, and lets one answer at a time change the team's file.
 	mux := http.NewServeMux()
-	for name, b := range files {
+	for name := range files {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			b := files[name]
+			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			w.Write(b) //nolint:errcheck // The browser went away.
 		})
 	}
+	// Only groundplan's own page may write: a page elsewhere can send a request here without reading the reply.
+	mux.Handle("POST /answer", http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A browser asks first before it sends this type to another site, and nothing here says yes.
+		if r.Header.Get("Content-Type") != "application/json" {
+			http.Error(w, "send JSON", http.StatusUnsupportedMediaType)
+			return
+		}
+		answer, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<16))
+		if err != nil {
+			http.Error(w, "the answer could not be read", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		d, err := save(answer)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		next, err := d.files()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		files = next
+		w.WriteHeader(http.StatusNoContent)
+	})))
 	mux.Handle("GET /", http.FileServerFS(web))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A web page elsewhere can point its own domain at 127.0.0.1 and read the schema, unless

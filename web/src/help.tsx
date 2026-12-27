@@ -172,7 +172,7 @@ const marks: { mark: ReactNode; text: string }[] = [
         <path d="M2 7H42" strokeDasharray="6 5" />
       </svg>
     ),
-    text: "A link groundplan guessed. The database does not declare it, so check the reason given. Someone who knows can answer it in groundplan.json.",
+    text: "A link groundplan guessed. The database does not declare it, so check the reason given. Someone who knows can mark it right or wrong.",
   },
   {
     mark: (

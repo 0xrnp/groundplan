@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react()],
   base: "./", // The site must work from any folder, such as a GitHub Pages project path.
-  server: { proxy: { "/data": "http://127.0.0.1:7432" } },
+  server: { proxy: { "/data": "http://127.0.0.1:7432", "/answer": "http://127.0.0.1:7432" } },
   build: {
     outDir: "../internal/site/dist",
     emptyOutDir: true,

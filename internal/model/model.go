@@ -16,6 +16,8 @@ type Schema struct {
 	Relations []Relation `json:"relations"`
 	Enums     []Enum     `json:"enums"`
 	Findings  []Finding  `json:"findings"`
+	NoGuesses bool       `json:"noGuesses,omitempty"` // Guessing was turned off, so an absent link proves nothing.
+	CanSave   bool       `json:"canSave,omitempty"`   // This page can write answers to the team's file.
 }
 
 // Area is a group of tables that belong together.

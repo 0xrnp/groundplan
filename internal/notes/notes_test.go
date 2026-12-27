@@ -35,6 +35,62 @@ func links(t *testing.T, list string) Notes {
 	return n
 }
 
+func TestAnswer(t *testing.T) {
+	yes, no := true, false
+	link := func(column string, right *bool) Link {
+		return Link{From: "public.orders", Column: column, To: "public.customers", ToColumn: "id", Right: right}
+	}
+	n, err := Read([]byte(`{"guesses":false,"links":[` + customer + `,"right":true}],"areas":{"Orders":"Ask <shop> & co"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := string(n.File())
+	n, err = n.Answer(link("buyer", &no))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{
+  "guesses": false,
+  "links": [
+    {"from":"public.orders","column":"buyer","to":"public.customers","toColumn":"id","right":false},
+    {"from":"public.orders","column":"customer_id","to":"public.customers","toColumn":"id","right":true}
+  ],
+  "areas": {
+    "Orders": "Ask <shop> & co"
+  }
+}
+`
+	if got := string(n.File()); got != want {
+		t.Errorf("got %s want %s", got, want)
+	}
+	if n, err = n.Answer(link("buyer", nil)); err != nil || string(n.File()) != was {
+		t.Errorf("taking it back: got %s, %v", n.File(), err)
+	}
+	other := link("customer_id", &yes)
+	other.To = "public.staff"
+	if _, err := n.Answer(other); err == nil {
+		t.Error("a second right target for a column was accepted")
+	}
+	if _, err := n.Answer(Link{From: "public.orders", Right: &yes}); err == nil {
+		t.Error("an answer with parts missing was accepted")
+	}
+}
+
+func TestNothingIsThereTwice(t *testing.T) {
+	for file, fails := range map[string]bool{
+		`{"links":[` + customer + `,"right":true}],"links":[]}`:                   true,
+		`{"links":[],"Links":[]}`:                                                 true,
+		`{"areas":{"Orders":"a","Orders":"b"}}`:                                   true,
+		`{"areas":{"Orders":"a","orders":"b"},"links":[]}`:                        false,
+		`{"links":[` + customer + `,"right":true,"right":false}]}`:                true,
+		`{"links":[` + customer + `,"right":true},` + buyer + `,"right":false}]}`: false,
+	} {
+		if _, err := Read([]byte(file)); (err != nil) != fails {
+			t.Errorf("%s: got %v", file, err)
+		}
+	}
+}
+
 func said(s *model.Schema) []string {
 	var out []string
 	for _, r := range s.Relations {

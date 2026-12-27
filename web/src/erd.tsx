@@ -270,7 +270,7 @@ function Legend({ drawing }: { drawing: Drawing }) {
     <p className="legend">
       {has((l) => l.relation !== undefined && !isGuess(l.relation)) && (
         <span>
-          <i /> {has((l) => l.relation?.certainty === "confirmed") ? "foreign key, or confirmed by your team" : "foreign key"}
+          <i /> {has((l) => l.relation?.certainty === "confirmed") ? "foreign key or confirmed" : "foreign key"}
         </span>
       )}
       {has((l) => l.relation !== undefined && isGuess(l.relation)) && (

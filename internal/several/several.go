@@ -10,8 +10,8 @@ import (
 )
 
 // Join returns one schema for all of them. Every ID starts with its database, as in core/site.locations,
-// because two databases can both have a table called public.jobs.
-func Join(schemas []*model.Schema, stats []*model.Stats) (*model.Schema, *model.Stats) {
+// because two databases can both have a table called public.jobs. guess is whether to look for links between them.
+func Join(schemas []*model.Schema, stats []*model.Stats, guess bool) (*model.Schema, *model.Stats) {
 	all := &model.Schema{Version: model.Version, Areas: []model.Area{}, StartHere: []model.Start{}, Tables: []model.Table{},
 		Relations: []model.Relation{}, Enums: []model.Enum{}, Findings: []model.Finding{}}
 	sizes := &model.Stats{Tables: map[string]model.TableStat{}}
@@ -67,6 +67,9 @@ func Join(schemas []*model.Schema, stats []*model.Stats) (*model.Schema, *model.
 		}
 	}
 	all.Database = strings.Join(all.Databases, ", ")
+	if !guess {
+		return all, sizes
+	}
 	table := map[string]*model.Table{}
 	for i := range all.Tables {
 		table[all.Tables[i].ID] = &all.Tables[i]

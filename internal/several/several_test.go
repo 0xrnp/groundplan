@@ -33,7 +33,7 @@ func stats() *model.Stats {
 
 func TestJoin(t *testing.T) {
 	shop, billing := one("shop"), one("billing")
-	all, sizes := Join([]*model.Schema{shop, billing}, []*model.Stats{stats(), stats()})
+	all, sizes := Join([]*model.Schema{shop, billing}, []*model.Stats{stats(), stats()}, true)
 	if !reflect.DeepEqual(shop, one("shop")) {
 		t.Error("joining changed the schema it was given")
 	}
@@ -60,7 +60,7 @@ func TestJoin(t *testing.T) {
 
 func TestAreasOfAnEarlierMap(t *testing.T) {
 	shop := one("shop")
-	all, _ := Join([]*model.Schema{shop, one("billing")}, []*model.Stats{stats(), stats()})
+	all, _ := Join([]*model.Schema{shop, one("billing")}, []*model.Stats{stats(), stats()}, true)
 	all.Areas[1].Name = "Renamed"
 	if got := Areas(shop, "shop", false); !reflect.DeepEqual(got, shop.Areas) {
 		t.Errorf("from a map of shop alone: %+v", got)
@@ -83,7 +83,7 @@ func join(names ...string) *model.Schema {
 	for _, n := range names {
 		schemas, sizes = append(schemas, one(n)), append(sizes, stats())
 	}
-	all, _ := Join(schemas, sizes)
+	all, _ := Join(schemas, sizes, true)
 	return all
 }
 
@@ -108,7 +108,7 @@ func TestOnlyWhatIsOnBothMapsIsCompared(t *testing.T) {
 	past := []model.Change{{Date: "2026-12-01", Edits: []model.Edit{{Of: "public.orders", Part: "column", Name: "fax", Was: "text"}}}}
 	migrated := later("shop")
 	migratedIn := func(name, other string) *model.Schema {
-		all, _ := Join([]*model.Schema{later(name), one(other)}, []*model.Stats{stats(), stats()})
+		all, _ := Join([]*model.Schema{later(name), one(other)}, []*model.Stats{stats(), stats()}, true)
 		return all
 	}
 	both := migratedIn("shop", "billing")
@@ -142,7 +142,7 @@ func TestOnlyWhatIsOnBothMapsIsCompared(t *testing.T) {
 func TestALinkOfOneRowIsKnownAsSuch(t *testing.T) {
 	profiles := &model.Schema{Database: "people", Tables: []model.Table{{ID: "public.profiles", Schema: "public", Name: "profiles", Kind: model.KindTable,
 		Columns: []model.Column{{Name: "order_id", Type: "bigint"}}, Indexes: []model.Index{{Columns: []string{"order_id"}, Unique: true}}}}}
-	all, _ := Join([]*model.Schema{one("shop"), profiles}, []*model.Stats{stats(), stats()})
+	all, _ := Join([]*model.Schema{one("shop"), profiles}, []*model.Stats{stats(), stats()}, true)
 	r := all.Relations[len(all.Relations)-1]
 	if r.From != "people/public.profiles" || r.To != "shop/public.orders" || !r.OneToOne {
 		t.Errorf("got %+v, want at most one profile for each order", r)

@@ -1,6 +1,7 @@
 import { PanelLeft } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { Answers } from "./answer";
 import { Changed } from "./changed";
 import { BetweenPanel } from "./between";
 import { areaColor } from "./color";
@@ -29,6 +30,8 @@ export function App() {
     );
   }, []);
   useEffect(load, [load]);
+  // The map stays on screen meanwhile, unlike the first time.
+  const reload = useCallback(async () => setState({ plans: await loadPlans() }), []);
 
   if (state.error) {
     return (
@@ -52,7 +55,11 @@ export function App() {
       </main>
     );
   }
-  return <Site plans={state.plans} />;
+  return (
+    <Answers canSave={state.plans.area.canSave} reload={reload}>
+      <Site plans={state.plans} />
+    </Answers>
+  );
 }
 
 const groupingKey = "groundplan-group";
@@ -325,11 +332,13 @@ function Stage({
   return (
     <div className="message">
       <h1>{route.at === "between" ? `Nothing links ${route.from} to ${route.to}` : `Nothing here is called ${"id" in route ? route.id : "database" in route ? route.database : ""}`}</h1>
-      <p>{plan.factsOnly && route.at === "between" ? "Guessed links are hidden. Untick Facts only to see them." : "It may have been renamed or dropped since this link was made."}</p>
+      <p>{plan.factsOnly && route.at === "between" ? `Guessed links are hidden. ${howToSee(plan)}` : route.at === "between" ? "One may have been renamed or dropped, or your team marked the links wrong." : "It may have been renamed or dropped since this link was made."}</p>
       <a href="#/">See the whole map</a>
     </div>
   );
 }
+
+const howToSee = (plan: Plan) => (plan.noGuesses ? "They are turned off for this map." : "Untick Facts only to see them.");
 
 const firstLook = 30;
 const mostOutside = 20;
@@ -482,7 +491,7 @@ function NoPath({ route, plan }: { route: Extract<Route, { at: "path" }>; plan: 
       <h1>{from === to ? "Choose two different tables" : `Nothing links ${label(from)} to ${label(to)}`}</h1>
       <p>
         {plan.factsOnly
-          ? "Guessed links are hidden, so there may be a path through one. Untick Facts only to see."
+          ? `Guessed links are hidden, so there may be a path through one. ${howToSee(plan)}`
           : "A path follows foreign keys and the links groundplan found. Tables that only meet in the application's code do not show one."}
       </p>
       <button type="button" onClick={() => askForPath(from, plan)}>
