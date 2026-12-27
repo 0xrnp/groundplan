@@ -87,7 +87,7 @@ export interface Area {
   note?: string; // What the team wrote about it.
 }
 
-interface Schema {
+export interface Schema {
   version: number;
   database: string;
   databases?: string[]; // When the map covers several.
@@ -162,7 +162,15 @@ export type Plans = Groupings & {
   facts?: Plans;
 };
 
-export async function loadPlans(): Promise<Plans> {
+/** The files as they were read. */
+export interface Loaded {
+  schema: Schema;
+  stats: Record<string, TableStat>;
+  changes: Change[];
+  plans: Plans;
+}
+
+export async function load(): Promise<Loaded> {
   const [schema, stats, changes] = await Promise.all([
     read<Schema>("schema.json"),
     // Sizes are extra: the map is complete without them.
@@ -173,10 +181,39 @@ export async function loadPlans(): Promise<Plans> {
     throw new Error(`schema.json is format ${schema.version}, and this page reads up to ${supported}`);
   }
   schema.findings ??= []; // A folder written before there were any.
-  const guesses = schema.relations.filter(isGuess).length;
   if (schema.noGuesses) schema.factsOnly = true;
-  const all = plansOf(schema, stats.tables, changes, guesses);
-  return guesses > 0 ? { ...all, facts: plansOf(withoutGuesses(schema), stats.tables, changes, guesses) } : all;
+  // Made here, so that a file with something missing in it is an error that the page can show.
+  return { schema, stats: stats.tables, changes, plans: plansFrom(schema, stats.tables, changes) };
+}
+
+/** What a reader said about a guess on a page that cannot save it. */
+export interface Tried {
+  guess: Relation;
+  right: boolean;
+}
+
+export const sameLink = (a: Relation, b: Relation) => a.from === b.from && a.to === b.to && a.fromColumns.join() === b.fromColumns.join() && a.toColumns.join() === b.toColumns.join();
+
+/** The links with those answers, as notes.Apply on the Go side does it for the team's file. */
+function answered(relations: Relation[], tried: Tried[]): Relation[] {
+  return tried.reduce(
+    (links, { guess, right }) =>
+      links.flatMap((r) => {
+        if (sameLink(r, guess)) return right ? [{ ...r, certainty: "confirmed" as const, evidence: undefined }] : [];
+        // A column with a confirmed target needs no other guess.
+        return right && isGuess(r) && r.from === guess.from && r.fromColumns.join() === guess.fromColumns.join() ? [] : [r];
+      }),
+    relations,
+  );
+}
+
+export const plansWith = ({ schema, stats, changes, plans }: Loaded, tried: Tried[]) =>
+  tried.length > 0 ? plansFrom(withLinks(schema, answered(schema.relations, tried)), stats, changes) : plans;
+
+function plansFrom(schema: Schema, stats: Record<string, TableStat>, changes: Change[]): Plans {
+  const guesses = schema.relations.filter(isGuess).length;
+  const all = plansOf(schema, stats, changes, guesses);
+  return guesses > 0 ? { ...all, facts: plansOf(withoutGuesses(schema), stats, changes, guesses) } : all;
 }
 
 function plansOf(schema: Schema, stats: Record<string, TableStat>, changes: Change[], guesses: number): Plans {
@@ -189,15 +226,17 @@ function plansOf(schema: Schema, stats: Record<string, TableStat>, changes: Chan
 }
 
 /** Only what a foreign key or the team says. Tables stay in their areas; the drawings are laid out from the links left. */
-function withoutGuesses(s: Schema): Schema {
-  const relations = s.relations.filter((r) => !isGuess(r));
+const withoutGuesses = (s: Schema): Schema => ({ ...withLinks(s, s.relations.filter((r) => !isGuess(r))), factsOnly: true });
+
+/** The same tables with other links, and what to read first counted from those. */
+function withLinks(s: Schema, relations: Relation[]): Schema {
   const using = (table: string) => new Set(relations.filter((r) => r.to === table && r.from !== table).map((r) => r.from)).size;
   const startHere = s.startHere
     .map(({ table }) => ({ table, uses: using(table) }))
     .filter((e) => e.uses > 1)
     .sort((a, b) => b.uses - a.uses)
     .map(({ table, uses }) => ({ table, reason: `${uses} tables point to it` }));
-  return { ...s, relations, startHere, factsOnly: true };
+  return { ...s, relations, startHere };
 }
 
 export const schemaGroup = (name: string) => `schema:${name}`;

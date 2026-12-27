@@ -377,7 +377,8 @@ pre { font: 12px/1.6 var(--mono); margin: 4px 0 0; padding: 12px 14px; border-ra
 .notice[hidden] { display: none; }
 .notice p { overflow-wrap: anywhere; }
 .notice strong { font-weight: 500; }
-.notice button:not(.icon) { padding: 4px 8px; font-weight: 500; color: var(--accent); }
+.notice small { display: block; font-size: 13px; color: var(--quiet); }
+.notice button:not(.icon) { flex-shrink: 0; padding: 4px 8px; font-weight: 500; color: var(--accent); }
 .why.sure { color: var(--quiet) !important; }
 .title p.note, .tile .note { color: var(--ink); white-space: pre-line; }
 /* A table of another database, seen from inside one. */

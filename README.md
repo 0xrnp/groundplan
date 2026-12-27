@@ -6,7 +6,7 @@
 Understand a Postgres database you have never seen. groundplan draws it as a map: areas of tables that
 belong together, down to every table, column and link, including the links no foreign key declares.
 
-**[Try the live demo](https://0xrnp.github.io/groundplan/)**, with nothing to install.
+**[Try the live demo](https://groundplan.0xrnp.in/)**, with nothing to install.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/map-dark.webp">
@@ -89,8 +89,8 @@ open the table and press **Right** or **Wrong**. A right link is drawn as confir
 one goes away.
 
 The answers are saved in `groundplan.json`, in the folder where you ran `groundplan open`. Commit it, and
-everyone who runs groundplan there gets the same map. A map made with `build` cannot save, so its buttons
-copy the line to add instead.
+everyone who runs groundplan there gets the same map. A map made with `build` cannot save: there an answer
+only lasts until the page is closed, and **Copy line** gives you the line to add to the file.
 
 You can also edit the file by hand:
 

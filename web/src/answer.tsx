@@ -1,18 +1,24 @@
-import { Check, Copy, X } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { Check, X } from "lucide-react";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { canCopy, useCopy } from "./copy";
-import type { Relation } from "./data";
+import { type Relation, sameLink, type Tried } from "./data";
 
 /** An answer about a guess, as a line of groundplan.json. Without "right" it takes an earlier one back. */
 const answerLine = (r: Relation, right?: boolean) => JSON.stringify({ from: r.from, column: r.fromColumns[0], to: r.to, toColumn: r.toColumns[0], right });
 
-/** Only groundplan open can write the file; a page that was built and hosted cannot. */
-const Save = createContext<((guess: Relation, right: boolean) => void) | undefined>(undefined);
+const Say = createContext<(guess: Relation, right: boolean) => void>(() => {});
 
 type Notice = { guess: Relation; right?: boolean; error?: string };
 
-/** Lets the guesses inside it be answered with one click, and says what was saved until the reader moves on. */
-export function Answers({ canSave, reload, children }: { canSave?: boolean; reload: () => Promise<void>; children: React.ReactNode }) {
+interface Props {
+  canSave?: boolean; // groundplan open can write the file. On a page that was built and hosted an answer lasts until it is closed.
+  reload: () => Promise<void>;
+  setTried: (next: (was: Tried[]) => Tried[]) => void;
+  children: ReactNode;
+}
+
+/** Lets the guesses inside it be answered with one click, and says what became of the last answer until the reader moves on. */
+export function Answers({ canSave, reload, setTried, children }: Props) {
   const [notice, setNotice] = useState<Notice>();
   const last = useRef(Promise.resolve()); // One at a time, so that quick clicks all count and the newest map is shown.
   const bar = useRef<HTMLDivElement>(null);
@@ -26,7 +32,12 @@ export function Answers({ canSave, reload, children }: { canSave?: boolean; relo
       setNotice({ guess, right, error: err instanceof TypeError ? "groundplan is no longer running." : err instanceof Error ? err.message : String(err) });
     }
   };
-  const save = (guess: Relation, right?: boolean) => {
+  const say = (guess: Relation, right?: boolean) => {
+    if (!canSave) {
+      setTried((was) => [...was.filter((t) => !sameLink(t.guess, guess)), ...(right === undefined ? [] : [{ guess, right }])]);
+      setNotice(right === undefined ? undefined : { guess, right });
+      return;
+    }
     last.current = last.current.then(() => send(guess, right));
   };
   useEffect(() => {
@@ -39,7 +50,7 @@ export function Answers({ canSave, reload, children }: { canSave?: boolean; relo
     return () => removeEventListener("hashchange", leave);
   }, []);
   return (
-    <Save value={canSave ? save : undefined}>
+    <Say value={say}>
       {children}
       <div className="notice" role="status" ref={bar} tabIndex={-1} hidden={!notice}>
         {notice && (
@@ -50,52 +61,50 @@ export function Answers({ canSave, reload, children }: { canSave?: boolean; relo
               ) : (
                 <>
                   <strong>{notice.guess.fromColumns[0]}</strong> marked {notice.right ? "right" : "wrong"}
+                  {!canSave && <small>Not saved, this is a hosted copy.</small>}
                 </>
               )}
             </p>
             {!notice.error && (
-              <button type="button" onClick={() => save(notice.guess)}>
+              <button type="button" onClick={() => say(notice.guess)}>
                 Undo
               </button>
             )}
+            {!canSave && canCopy && <CopyLine key={answerLine(notice.guess, notice.right)} guess={notice.guess} right={notice.right} />}
             <button type="button" className="icon" aria-label="Dismiss" onClick={() => setNotice(undefined)}>
               <X />
             </button>
           </>
         )}
       </div>
-    </Save>
+    </Say>
   );
 }
 
 /** For someone who knows the database: say whether a guess is right. */
 export function Answer({ guesses }: { guesses: Relation[] }) {
-  const save = useContext(Save);
-  if (!save && !canCopy) return null;
+  const say = useContext(Say);
   // One pair for each link, so that no click answers for a link that was not read.
   return guesses.map((r) => (
     <p key={`${r.from} ${r.fromColumns[0]} ${r.to}`} className="answer">
       <span>{guesses.length === 1 ? "Know this one?" : `${r.from}.${r.fromColumns[0]}`}</span>
-      {[true, false].map((right) =>
-        save ? (
-          <button key={String(right)} type="button" onClick={() => save(r, right)}>
-            {right ? <Check aria-hidden="true" /> : <X aria-hidden="true" />}
-            {right ? "Right" : "Wrong"}
-          </button>
-        ) : (
-          <CopyAnswer key={String(right)} guess={r} right={right} />
-        ),
-      )}
+      <button type="button" onClick={() => say(r, true)}>
+        <Check aria-hidden="true" />
+        Right
+      </button>
+      <button type="button" onClick={() => say(r, false)}>
+        <X aria-hidden="true" />
+        Wrong
+      </button>
     </p>
   ));
 }
 
-function CopyAnswer({ guess, right }: { guess: Relation; right: boolean }) {
+function CopyLine({ guess, right }: { guess: Relation; right?: boolean }) {
   const [done, copy] = useCopy();
   return (
-    <button type="button" onClick={() => copy(answerLine(guess, right))}>
-      {done ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-      {done ? "Copied for groundplan.json" : right ? "Copy “right”" : "Copy “wrong”"}
+    <button type="button" title="The line to add to groundplan.json" onClick={() => copy(answerLine(guess, right))}>
+      {done ? "Copied" : "Copy line"}
     </button>
   );
 }

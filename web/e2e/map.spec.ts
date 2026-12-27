@@ -898,14 +898,33 @@ test.describe("what the team has said", () => {
     await expect(page.locator(".title .note")).toHaveText("Ask the shop team");
   });
 
-  test("a guess can be copied as an answer", async ({ page, open, browserName }) => {
+  test("on a hosted page an answer is only tried, and its line can be copied", async ({ page, open }) => {
+    let sent = 0;
+    await page.route("**/answer", (r) => {
+      sent++;
+      return r.fulfill({ status: 404 });
+    });
     await page.addInitScript(() => {
       navigator.clipboard.writeText = async (text) => void Object.assign(window, { copied: text });
     });
     await open(answered, "#/table/public.refunds");
-    await page.locator(".drawer").getByRole("button", { name: "Copy “wrong”" }).first().click();
+    const row = page.locator(".drawer .answer");
+    const before = await row.count();
+    await row.first().getByRole("button", { name: "Wrong" }).click();
+    await expect(page.locator(".notice")).toContainText("Not saved, this is a hosted copy");
+    await expect(row).toHaveCount(before - 1);
+    await page.getByRole("button", { name: "Copy line" }).click();
     const line = await page.evaluate(() => (window as unknown as { copied?: string }).copied ?? "");
-    expect(JSON.parse(line), browserName).toMatchObject({ from: "public.refunds", toColumn: "id", right: false });
+    expect(JSON.parse(line)).toMatchObject({ from: "public.refunds", toColumn: "id", right: false });
+    const start = page.locator('.tree ol a[data-table="public.customers"]');
+    await expect(start).toHaveAttribute("title", `${await start.locator("small").innerText()} tables point to it`);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(row).toHaveCount(before);
+    await row.first().getByRole("button", { name: "Right" }).click();
+    await expect(page.locator(".drawer")).toContainText("your team confirmed it");
+    await page.reload();
+    await expect(row).toHaveCount(before);
+    expect(sent).toBe(0);
   });
 
   test("a guess is answered with one click, and that can be undone", async ({ page, open }) => {
@@ -930,6 +949,12 @@ test.describe("what the team has said", () => {
     await expect(page.locator(".notice")).toBeHidden();
     expect(sent.map((s) => s.right)).toEqual([false, undefined]);
     expect(sent[1]?.column).toBe(sent[0]?.column);
+  });
+
+  test("a file with something missing is an error with a way to try again", async ({ page }) => {
+    await page.route("**/data/schema.json", (r) => r.fulfill({ json: {} }));
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
   test("an answer that could not be saved says why", async ({ page, open }) => {

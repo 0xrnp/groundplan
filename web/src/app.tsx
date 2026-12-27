@@ -5,7 +5,7 @@ import { Answers } from "./answer";
 import { Changed } from "./changed";
 import { BetweenPanel } from "./between";
 import { areaColor } from "./color";
-import { type Area, type Bridge, counted, type Grouping, type Groupings, isGuess, label, loadPlans, naturalGrouping, type Plan, type Plans, plural, type Table, within } from "./data";
+import { type Area, type Bridge, counted, type Grouping, type Groupings, isGuess, label, type Loaded, load, naturalGrouping, type Plan, type Plans, plansWith, plural, type Table, type Tried, within } from "./data";
 import { Databases } from "./databases";
 import { Drawer } from "./drawer";
 import { Erd } from "./erd";
@@ -20,18 +20,20 @@ import { Sidebar } from "./sidebar";
 import { setSpot } from "./spot";
 
 export function App() {
-  const [state, setState] = useState<{ plans?: Plans; error?: string }>({});
-  const load = useCallback(() => {
+  const [state, setState] = useState<{ loaded?: Loaded; error?: string }>({});
+  const [tried, setTried] = useState<Tried[]>([]);
+  const plans = useMemo(() => state.loaded && plansWith(state.loaded, tried), [state.loaded, tried]);
+  const start = useCallback(() => {
     setState({});
     // Tables are sized to their names, so the fonts have to be there first.
-    Promise.all([loadPlans(), loadFonts()]).then(
-      ([plans]) => setState({ plans }),
+    Promise.all([load(), loadFonts()]).then(
+      ([loaded]) => setState({ loaded }),
       (err: unknown) => setState({ error: err instanceof Error ? err.message : String(err) }),
     );
   }, []);
-  useEffect(load, [load]);
+  useEffect(start, [start]);
   // The map stays on screen meanwhile, unlike the first time.
-  const reload = useCallback(async () => setState({ plans: await loadPlans() }), []);
+  const reload = useCallback(async () => setState({ loaded: await load() }), []);
 
   if (state.error) {
     return (
@@ -42,13 +44,13 @@ export function App() {
             ? "A browser cannot load this page's data straight from a folder. Open the folder through a web server, or run groundplan open."
             : `The page is here, but its data is not (${state.error}). Check that groundplan is still running, or that the data folder was published too.`}
         </p>
-        <button type="button" onClick={load}>
+        <button type="button" onClick={start}>
           Try again
         </button>
       </main>
     );
   }
-  if (!state.plans) {
+  if (!plans) {
     return (
       <main className="message late" role="status">
         <p>Reading the map</p>
@@ -56,8 +58,8 @@ export function App() {
     );
   }
   return (
-    <Answers canSave={state.plans.area.canSave} reload={reload}>
-      <Site plans={state.plans} />
+    <Answers canSave={plans.area.canSave} reload={reload} setTried={setTried}>
+      <Site plans={plans} />
     </Answers>
   );
 }
